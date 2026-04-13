@@ -575,3 +575,166 @@ func TestRepoAddRejectsNonGitDir(t *testing.T) {
 		t.Errorf("expected 'not a git repository' error, got: %s", errOut)
 	}
 }
+
+func TestListSortedRepoOrder(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	cfg := config.DefaultConfig()
+	cfg.Repos["zulu/repo"] = config.RepoConfig{Path: "/tmp/zulu"}
+	cfg.Repos["alpha/repo"] = config.RepoConfig{Path: "/tmp/alpha"}
+	cfg.Repos["mike/repo"] = config.RepoConfig{Path: "/tmp/mike"}
+	if err := config.Save(cfg, filepath.Join(tmpDir, "config.toml")); err != nil {
+		t.Fatal(err)
+	}
+
+	ws := store.New(filepath.Join(tmpDir, "watchlist.json"))
+	for _, e := range []model.WatchEntry{
+		{RepoName: "zulu/repo", PRNumber: 1, Branch: "fix-z", BaseBranch: "main", Title: "Z", AddedAt: time.Now()},
+		{RepoName: "alpha/repo", PRNumber: 2, Branch: "fix-a", BaseBranch: "main", Title: "A", AddedAt: time.Now()},
+		{RepoName: "mike/repo", PRNumber: 3, Branch: "fix-m", BaseBranch: "main", Title: "M", AddedAt: time.Now()},
+	} {
+		if err := ws.Add(e); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--data-dir", tmpDir, "--no-color", "list"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("expected exit code 0, got %d; stderr: %s", code, stderr.String())
+	}
+
+	out := stdout.String()
+	alphaIdx := strings.Index(out, "alpha/repo")
+	mikeIdx := strings.Index(out, "mike/repo")
+	zuluIdx := strings.Index(out, "zulu/repo")
+
+	if alphaIdx < 0 || mikeIdx < 0 || zuluIdx < 0 {
+		t.Fatalf("expected all repos in output, got: %s", out)
+	}
+	if !(alphaIdx < mikeIdx && mikeIdx < zuluIdx) {
+		t.Errorf("repos not in sorted order: alpha@%d, mike@%d, zulu@%d\noutput: %s", alphaIdx, mikeIdx, zuluIdx, out)
+	}
+}
+
+func TestRepoListSortedOrder(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	cfg := config.DefaultConfig()
+	cfg.Repos["zulu"] = config.RepoConfig{Path: "/tmp/zulu", Owner: "o", Repo: "zulu"}
+	cfg.Repos["alpha"] = config.RepoConfig{Path: "/tmp/alpha", Owner: "o", Repo: "alpha"}
+	cfg.Repos["mike"] = config.RepoConfig{Path: "/tmp/mike", Owner: "o", Repo: "mike"}
+	if err := config.Save(cfg, filepath.Join(tmpDir, "config.toml")); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--data-dir", tmpDir, "--no-color", "repo", "list"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("expected exit code 0, got %d; stderr: %s", code, stderr.String())
+	}
+
+	out := stdout.String()
+	alphaIdx := strings.Index(out, "alpha")
+	mikeIdx := strings.Index(out, "mike")
+	zuluIdx := strings.Index(out, "zulu")
+
+	if alphaIdx < 0 || mikeIdx < 0 || zuluIdx < 0 {
+		t.Fatalf("expected all repos in output, got: %s", out)
+	}
+	if !(alphaIdx < mikeIdx && mikeIdx < zuluIdx) {
+		t.Errorf("repos not in sorted order: alpha@%d, mike@%d, zulu@%d\noutput: %s", alphaIdx, mikeIdx, zuluIdx, out)
+	}
+}
+
+func TestListHeadersAllCaps(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	cfg := config.DefaultConfig()
+	cfg.Repos["test/repo"] = config.RepoConfig{Path: "/tmp/test"}
+	if err := config.Save(cfg, filepath.Join(tmpDir, "config.toml")); err != nil {
+		t.Fatal(err)
+	}
+
+	ws := store.New(filepath.Join(tmpDir, "watchlist.json"))
+	ws.Add(model.WatchEntry{RepoName: "test/repo", PRNumber: 1, Branch: "fix", BaseBranch: "main", Title: "T", AddedAt: time.Now()})
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--data-dir", tmpDir, "--no-color", "list"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("expected exit code 0, got %d; stderr: %s", code, stderr.String())
+	}
+
+	out := stdout.String()
+	for _, hdr := range []string{"PR", "BRANCH", "CI", "SESSION"} {
+		if !strings.Contains(out, hdr) {
+			t.Errorf("expected ALL CAPS header %q in output:\n%s", hdr, out)
+		}
+	}
+}
+
+func TestLogsFramingHeader(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	logDir := filepath.Join(tmpDir, "logs")
+	os.MkdirAll(logDir, 0755)
+	logContent := `{"ts":"2025-01-01T00:00:00Z","level":"info","msg":"test message"}` + "\n"
+	os.WriteFile(filepath.Join(logDir, "daemon.jsonl"), []byte(logContent), 0644)
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--data-dir", tmpDir, "--no-color", "logs", "--lines", "10"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("expected exit code 0, got %d; stderr: %s", code, stderr.String())
+	}
+
+	out := stdout.String()
+	if !strings.Contains(out, "-- daemon.jsonl (last 10 lines) --") {
+		t.Errorf("expected framing header in output, got: %s", out)
+	}
+}
+
+func TestCleanDryRunPrefix(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	config.Save(config.DefaultConfig(), filepath.Join(tmpDir, "config.toml"))
+
+	staleDir := filepath.Join(tmpDir, "worktrees", "stale-repo", "pr-1")
+	os.MkdirAll(staleDir, 0755)
+	os.WriteFile(filepath.Join(staleDir, "file.txt"), []byte("data"), 0644)
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--data-dir", tmpDir, "--no-color", "clean", "--dry-run"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("expected exit code 0, got %d; stderr: %s", code, stderr.String())
+	}
+
+	out := stdout.String()
+	if !strings.Contains(out, "(dry-run)") {
+		t.Errorf("expected '(dry-run)' prefix in output, got: %s", out)
+	}
+	if !strings.Contains(out, "Would remove") {
+		t.Errorf("expected 'Would remove' in summary, got: %s", out)
+	}
+}
+
+func TestWarnIconExists(t *testing.T) {
+	app := &App{color: false}
+	icon := app.WarnIcon()
+	if icon != "!" {
+		t.Errorf("expected '!' for WarnIcon without color, got %q", icon)
+	}
+
+	app.color = true
+	icon = app.WarnIcon()
+	if !strings.Contains(icon, "!") {
+		t.Errorf("expected '!' in colored WarnIcon, got %q", icon)
+	}
+	if !strings.Contains(icon, "\033[") {
+		t.Errorf("expected ANSI code in colored WarnIcon, got %q", icon)
+	}
+}

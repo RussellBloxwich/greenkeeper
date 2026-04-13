@@ -41,6 +41,7 @@ const (
 	colorRed    = "\033[31m"
 	colorGreen  = "\033[32m"
 	colorYellow = "\033[33m"
+	colorBlue   = "\033[34m"
 	colorDim    = "\033[2m"
 	colorBold   = "\033[1m"
 )
@@ -63,6 +64,7 @@ func (a *App) colorize(code, s string) string {
 func (a *App) Green(s string) string  { return a.colorize(colorGreen, s) }
 func (a *App) Red(s string) string    { return a.colorize(colorRed, s) }
 func (a *App) Yellow(s string) string { return a.colorize(colorYellow, s) }
+func (a *App) Blue(s string) string   { return a.colorize(colorBlue, s) }
 func (a *App) Dim(s string) string    { return a.colorize(colorDim, s) }
 func (a *App) Bold(s string) string   { return a.colorize(colorBold, s) }
 
@@ -71,6 +73,8 @@ func (a *App) FailIcon() string     { return a.Red("✗") }
 func (a *App) PendingIcon() string  { return a.Yellow("●") }
 func (a *App) ActiveIcon() string   { return a.Red("⚡") }
 func (a *App) InactiveIcon() string { return a.Dim("-") }
+func (a *App) WarnIcon() string     { return a.Yellow("!") }
+func (a *App) InfoIcon() string     { return a.Blue("i") }
 
 func (a *App) DataDir() string {
 	if a.Opts.DataDir != "" {
@@ -138,7 +142,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if opts.Help || len(rest) == 0 {
-		printUsage(stdout)
+		printUsage(app)
 		if opts.Help {
 			return 0
 		}
@@ -149,7 +153,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	cmdArgs := rest[1:]
 
 	if cmdName == "help" {
-		printUsage(stdout)
+		printUsage(app)
 		return 0
 	}
 
@@ -163,8 +167,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	fmt.Fprintf(stderr, "Unknown command: %s\n\n", cmdName)
-	printUsage(stderr)
+	app.Errorf("Unknown command: %s\n\n", cmdName)
+	printUsage(app)
 	return 1
 }
 
@@ -238,21 +242,21 @@ func stdinIsTerminal() bool {
 	return isTerminal(os.Stdin)
 }
 
-func printUsage(w io.Writer) {
-	fmt.Fprintf(w, "greenkeeper - autonomous PR maintenance tool\n\n")
-	fmt.Fprintf(w, "Usage:\n")
-	fmt.Fprintf(w, "  greenkeeper <command> [flags] [args]\n\n")
-	fmt.Fprintf(w, "Commands:\n")
+func printUsage(app *App) {
+	app.Printf("%s - autonomous PR maintenance tool\n\n", app.Bold("greenkeeper"))
+	app.Printf("%s\n", app.Bold("Usage:"))
+	app.Printf("  greenkeeper <command> [flags] [args]\n\n")
+	app.Printf("%s\n", app.Bold("Commands:"))
 	for _, cmd := range commands {
-		fmt.Fprintf(w, "  %-12s %s\n", cmd.name, cmd.summary)
+		app.Printf("  %-12s %s\n", cmd.name, app.Dim(cmd.summary))
 	}
-	fmt.Fprintf(w, "\nGlobal Flags:\n")
-	fmt.Fprintf(w, "  --config <path>     Override config file path\n")
-	fmt.Fprintf(w, "  --data-dir <path>   Override data directory\n")
-	fmt.Fprintf(w, "  --log-level <level> Override log level\n")
-	fmt.Fprintf(w, "  --no-color          Disable color output\n")
-	fmt.Fprintf(w, "  --json              Output in JSON format\n")
-	fmt.Fprintf(w, "\nRun 'greenkeeper <command> --help' for command-specific help.\n")
+	app.Printf("\n%s\n", app.Bold("Global Flags:"))
+	app.Printf("  --config <path>     %s\n", app.Dim("Override config file path"))
+	app.Printf("  --data-dir <path>   %s\n", app.Dim("Override data directory"))
+	app.Printf("  --log-level <level> %s\n", app.Dim("Override log level"))
+	app.Printf("  --no-color          %s\n", app.Dim("Disable color output"))
+	app.Printf("  --json              %s\n", app.Dim("Output in JSON format"))
+	app.Printf("\n%s\n", app.Dim("Run 'greenkeeper <command> --help' for command-specific help."))
 }
 
 // resolveRepo finds the repository config from --repo flag or cwd git detection.
