@@ -1,0 +1,385 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/russellhaering/greenkeeper/internal/config"
+	"github.com/russellhaering/greenkeeper/internal/model"
+)
+
+var (
+	Version   = "dev"
+	Commit    = "unknown"
+	BuildDate = "unknown"
+)
+
+// GlobalOptions holds flags available on all commands.
+type GlobalOptions struct {
+	ConfigPath string
+	DataDir    string
+	LogLevel   string
+	NoColor    bool
+	JSON       bool
+	Help       bool
+}
+
+// App holds shared state for all command handlers.
+type App struct {
+	Opts   GlobalOptions
+	stdout io.Writer
+	stderr io.Writer
+	color  bool
+}
+
+const (
+	colorReset  = "\033[0m"
+	colorRed    = "\033[31m"
+	colorGreen  = "\033[32m"
+	colorYellow = "\033[33m"
+	colorDim    = "\033[2m"
+	colorBold   = "\033[1m"
+)
+
+func (a *App) Printf(format string, args ...interface{}) {
+	fmt.Fprintf(a.stdout, format, args...)
+}
+
+func (a *App) Errorf(format string, args ...interface{}) {
+	fmt.Fprintf(a.stderr, format, args...)
+}
+
+func (a *App) colorize(code, s string) string {
+	if !a.color {
+		return s
+	}
+	return code + s + colorReset
+}
+
+func (a *App) Green(s string) string  { return a.colorize(colorGreen, s) }
+func (a *App) Red(s string) string    { return a.colorize(colorRed, s) }
+func (a *App) Yellow(s string) string { return a.colorize(colorYellow, s) }
+func (a *App) Dim(s string) string    { return a.colorize(colorDim, s) }
+func (a *App) Bold(s string) string   { return a.colorize(colorBold, s) }
+
+func (a *App) SuccessIcon() string  { return a.Green("✓") }
+func (a *App) FailIcon() string     { return a.Red("✗") }
+func (a *App) PendingIcon() string  { return a.Yellow("●") }
+func (a *App) ActiveIcon() string   { return a.Red("⚡") }
+func (a *App) InactiveIcon() string { return a.Dim("-") }
+
+func (a *App) DataDir() string {
+	if a.Opts.DataDir != "" {
+		return a.Opts.DataDir
+	}
+	return config.DataDir()
+}
+
+func (a *App) ConfigPath() string {
+	if a.Opts.ConfigPath != "" {
+		return a.Opts.ConfigPath
+	}
+	return filepath.Join(a.DataDir(), "config.toml")
+}
+
+func (a *App) LoadConfig() (*config.Config, error) {
+	cfg, err := config.Load(a.ConfigPath())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("config not found at %s; run 'greenkeeper init' first", a.ConfigPath())
+		}
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func (a *App) WatchStorePath() string {
+	return filepath.Join(a.DataDir(), "watchlist.json")
+}
+
+type command struct {
+	name    string
+	summary string
+	run     func(app *App, args []string) error
+}
+
+var commands = []command{
+	{"init", "Initialize greenkeeper configuration", runInit},
+	{"watch", "Watch a PR for fixes", runWatch},
+	{"unwatch", "Stop watching a PR", runUnwatch},
+	{"list", "List watched PRs", runList},
+	{"status", "Show daemon and session status", runStatus},
+	{"daemon", "Manage the background daemon", runDaemon},
+	{"logs", "View logs", runLogs},
+	{"repo", "Manage registered repositories", runRepo},
+	{"config", "View or modify configuration", runConfigCmd},
+	{"clean", "Remove stale worktrees and logs", runClean},
+	{"version", "Print version information", runVersion},
+}
+
+// Run is the main CLI entry point. Returns an exit code.
+func Run(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "daemon-run" {
+		return runDaemonProcess(args[1:], stderr)
+	}
+
+	opts, rest := parseGlobalFlags(args)
+	colorEnabled := detectColor(stdout, opts.NoColor)
+
+	app := &App{
+		Opts:   opts,
+		stdout: stdout,
+		stderr: stderr,
+		color:  colorEnabled,
+	}
+
+	if opts.Help || len(rest) == 0 {
+		printUsage(stdout)
+		if opts.Help {
+			return 0
+		}
+		return 1
+	}
+
+	cmdName := rest[0]
+	cmdArgs := rest[1:]
+
+	if cmdName == "help" {
+		printUsage(stdout)
+		return 0
+	}
+
+	for _, cmd := range commands {
+		if cmd.name == cmdName {
+			if err := cmd.run(app, cmdArgs); err != nil {
+				app.Errorf("Error: %v\n", err)
+				return 1
+			}
+			return 0
+		}
+	}
+
+	fmt.Fprintf(stderr, "Unknown command: %s\n\n", cmdName)
+	printUsage(stderr)
+	return 1
+}
+
+func parseGlobalFlags(args []string) (GlobalOptions, []string) {
+	var opts GlobalOptions
+	var rest []string
+
+	i := 0
+	for i < len(args) {
+		switch args[i] {
+		case "--config":
+			if i+1 < len(args) {
+				opts.ConfigPath = args[i+1]
+				i += 2
+				continue
+			}
+		case "--data-dir":
+			if i+1 < len(args) {
+				opts.DataDir = args[i+1]
+				i += 2
+				continue
+			}
+		case "--log-level":
+			if i+1 < len(args) {
+				opts.LogLevel = args[i+1]
+				i += 2
+				continue
+			}
+		case "--no-color":
+			opts.NoColor = true
+			i++
+			continue
+		case "--json":
+			opts.JSON = true
+			i++
+			continue
+		case "--help", "-h":
+			opts.Help = true
+			i++
+			continue
+		}
+		rest = append(rest, args[i])
+		i++
+	}
+
+	return opts, rest
+}
+
+func detectColor(w io.Writer, noColor bool) bool {
+	if noColor {
+		return false
+	}
+	if os.Getenv("NO_COLOR") != "" {
+		return false
+	}
+	if f, ok := w.(*os.File); ok {
+		return isTerminal(f)
+	}
+	return false
+}
+
+func isTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&os.ModeCharDevice != 0
+}
+
+func stdinIsTerminal() bool {
+	return isTerminal(os.Stdin)
+}
+
+func printUsage(w io.Writer) {
+	fmt.Fprintf(w, "greenkeeper - autonomous PR maintenance tool\n\n")
+	fmt.Fprintf(w, "Usage:\n")
+	fmt.Fprintf(w, "  greenkeeper <command> [flags] [args]\n\n")
+	fmt.Fprintf(w, "Commands:\n")
+	for _, cmd := range commands {
+		fmt.Fprintf(w, "  %-12s %s\n", cmd.name, cmd.summary)
+	}
+	fmt.Fprintf(w, "\nGlobal Flags:\n")
+	fmt.Fprintf(w, "  --config <path>     Override config file path\n")
+	fmt.Fprintf(w, "  --data-dir <path>   Override data directory\n")
+	fmt.Fprintf(w, "  --log-level <level> Override log level\n")
+	fmt.Fprintf(w, "  --no-color          Disable color output\n")
+	fmt.Fprintf(w, "  --json              Output in JSON format\n")
+	fmt.Fprintf(w, "\nRun 'greenkeeper <command> --help' for command-specific help.\n")
+}
+
+// resolveRepo finds the repository config from --repo flag or cwd git detection.
+func resolveRepo(cfg *config.Config, repoFlag string) (*model.Repository, error) {
+	if repoFlag != "" {
+		rc, ok := cfg.Repos[repoFlag]
+		if !ok {
+			return nil, fmt.Errorf("repository %q not registered; run 'greenkeeper repo add'", repoFlag)
+		}
+		return repoFromConfig(repoFlag, rc), nil
+	}
+
+	gitRoot, err := detectGitRoot()
+	if err != nil {
+		return nil, fmt.Errorf("not in a git repository and --repo not specified")
+	}
+
+	absGitRoot, err := filepath.Abs(gitRoot)
+	if err != nil {
+		return nil, fmt.Errorf("resolving git root: %w", err)
+	}
+
+	for name, rc := range cfg.Repos {
+		absPath, err := filepath.Abs(rc.Path)
+		if err != nil {
+			continue
+		}
+		if absPath == absGitRoot {
+			return repoFromConfig(name, rc), nil
+		}
+	}
+
+	return nil, fmt.Errorf("current directory is not a registered repository; use --repo or run 'greenkeeper repo add'")
+}
+
+func repoFromConfig(name string, rc config.RepoConfig) *model.Repository {
+	owner := rc.Owner
+	repo := rc.Repo
+	if owner == "" || repo == "" {
+		owner, repo = splitOwnerRepo(name)
+	}
+	return &model.Repository{
+		Name:     name,
+		Path:     rc.Path,
+		Owner:    owner,
+		Repo:     repo,
+		Provider: rc.Provider,
+	}
+}
+
+func splitOwnerRepo(name string) (string, string) {
+	owner, repo, ok := strings.Cut(name, "/")
+	if !ok {
+		return name, name
+	}
+	return owner, repo
+}
+
+func detectGitRoot() (string, error) {
+	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func detectGitRemoteURL() (string, error) {
+	cmd := exec.Command("git", "remote", "get-url", "origin")
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func parseGitHubRemote(rawURL string) (owner, repo string, ok bool) {
+	rawURL = strings.TrimSuffix(rawURL, ".git")
+
+	if strings.HasPrefix(rawURL, "git@github.com:") {
+		parts := strings.SplitN(strings.TrimPrefix(rawURL, "git@github.com:"), "/", 2)
+		if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+			return parts[0], parts[1], true
+		}
+	}
+
+	if idx := strings.Index(rawURL, "github.com/"); idx >= 0 {
+		rest := rawURL[idx+len("github.com/"):]
+		parts := strings.SplitN(rest, "/", 2)
+		if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+			return parts[0], parts[1], true
+		}
+	}
+
+	return "", "", false
+}
+
+func extractFlag(args []string, name string) (string, []string) {
+	var rest []string
+	var value string
+	for i := 0; i < len(args); i++ {
+		if args[i] == name && i+1 < len(args) {
+			value = args[i+1]
+			i++
+		} else {
+			rest = append(rest, args[i])
+		}
+	}
+	return value, rest
+}
+
+func extractBoolFlag(args []string, name string) (bool, []string) {
+	var rest []string
+	found := false
+	for _, arg := range args {
+		if arg == name {
+			found = true
+		} else {
+			rest = append(rest, arg)
+		}
+	}
+	return found, rest
+}
+
+func truncate(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen-3] + "..."
+}

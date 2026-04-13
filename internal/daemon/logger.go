@@ -1,0 +1,122 @@
+package daemon
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// LogField is a key-value pair for structured logging.
+type LogField struct {
+	Key   string
+	Value interface{}
+}
+
+func Field(key string, value interface{}) LogField { return LogField{Key: key, Value: value} }
+func RepoField(repo string) LogField               { return Field("repo", repo) }
+func PRField(pr int) LogField                       { return Field("pr", pr) }
+func SessionField(id string) LogField               { return Field("session_id", id) }
+func EventField(event string) LogField              { return Field("event", event) }
+func ErrField(err error) LogField                   { return Field("error", err.Error()) }
+
+// Logger writes structured JSONL log entries with automatic rotation.
+type Logger struct {
+	file     *os.File
+	path     string
+	mu       sync.Mutex
+	maxSize  int64
+	maxFiles int
+}
+
+const (
+	defaultMaxLogSize  = 50 * 1024 * 1024 // 50 MB
+	defaultMaxLogFiles = 3
+)
+
+// NewLogger opens (or creates) the log file at path and returns a Logger.
+func NewLogger(path string) (*Logger, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, fmt.Errorf("creating log directory: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("opening log file: %w", err)
+	}
+	return &Logger{
+		file:     f,
+		path:     path,
+		maxSize:  defaultMaxLogSize,
+		maxFiles: defaultMaxLogFiles,
+	}, nil
+}
+
+func (l *Logger) log(level, msg string, fields ...LogField) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.file == nil {
+		return
+	}
+	l.maybeRotate()
+
+	entry := map[string]interface{}{
+		"ts":    time.Now().UTC().Format(time.RFC3339),
+		"level": level,
+		"msg":   msg,
+	}
+	for _, f := range fields {
+		entry[f.Key] = f.Value
+	}
+	data, err := json.Marshal(entry)
+	if err != nil {
+		return
+	}
+	l.file.Write(data)
+	l.file.Write([]byte("\n"))
+}
+
+func (l *Logger) Info(msg string, fields ...LogField)  { l.log("info", msg, fields...) }
+func (l *Logger) Warn(msg string, fields ...LogField)  { l.log("warn", msg, fields...) }
+func (l *Logger) Error(msg string, fields ...LogField) { l.log("error", msg, fields...) }
+func (l *Logger) Debug(msg string, fields ...LogField) { l.log("debug", msg, fields...) }
+
+// Close flushes and closes the underlying log file.
+func (l *Logger) Close() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.file != nil {
+		l.file.Close()
+		l.file = nil
+	}
+}
+
+// maybeRotate checks the current file size and rotates if it exceeds maxSize.
+// Must be called with mu held.
+func (l *Logger) maybeRotate() {
+	info, err := l.file.Stat()
+	if err != nil || info.Size() < l.maxSize {
+		return
+	}
+
+	// Shift existing rotated files: .3→delete, .2→.3, .1→.2
+	for i := l.maxFiles; i >= 1; i-- {
+		src := fmt.Sprintf("%s.%d", l.path, i)
+		if i == l.maxFiles {
+			os.Remove(src)
+		} else {
+			os.Rename(src, fmt.Sprintf("%s.%d", l.path, i+1))
+		}
+	}
+
+	l.file.Close()
+	os.Rename(l.path, l.path+".1")
+
+	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		l.file = nil
+		return
+	}
+	l.file = f
+}

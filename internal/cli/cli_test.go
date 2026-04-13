@@ -1,0 +1,577 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/russellhaering/greenkeeper/internal/config"
+	"github.com/russellhaering/greenkeeper/internal/model"
+	"github.com/russellhaering/greenkeeper/internal/store"
+)
+
+func TestVersionCommand(t *testing.T) {
+	Version = "1.2.3"
+	Commit = "abc123"
+	BuildDate = "2025-01-01"
+	defer func() {
+		Version = "dev"
+		Commit = "unknown"
+		BuildDate = "unknown"
+	}()
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"version"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Errorf("expected exit code 0, got %d; stderr: %s", code, stderr.String())
+	}
+
+	out := stdout.String()
+	if !strings.Contains(out, "1.2.3") {
+		t.Errorf("expected version in output, got: %s", out)
+	}
+	if !strings.Contains(out, "abc123") {
+		t.Errorf("expected commit in output, got: %s", out)
+	}
+	if !strings.Contains(out, "2025-01-01") {
+		t.Errorf("expected build date in output, got: %s", out)
+	}
+}
+
+func TestVersionCommandJSON(t *testing.T) {
+	Version = "2.0.0"
+	Commit = "def456"
+	BuildDate = "2025-06-15"
+	defer func() {
+		Version = "dev"
+		Commit = "unknown"
+		BuildDate = "unknown"
+	}()
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--json", "version"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Errorf("expected exit code 0, got %d; stderr: %s", code, stderr.String())
+	}
+
+	out := stdout.String()
+	if !strings.Contains(out, `"version"`) || !strings.Contains(out, "2.0.0") {
+		t.Errorf("expected JSON version output, got: %s", out)
+	}
+}
+
+func TestUnknownCommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"nonexistent"}, &stdout, &stderr)
+
+	if code != 1 {
+		t.Errorf("expected exit code 1, got %d", code)
+	}
+
+	errOut := stderr.String()
+	if !strings.Contains(errOut, "Unknown command") {
+		t.Errorf("expected unknown command error, got: %s", errOut)
+	}
+}
+
+func TestNoArgs(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{}, &stdout, &stderr)
+
+	if code != 1 {
+		t.Errorf("expected exit code 1 for no args, got %d", code)
+	}
+
+	out := stdout.String()
+	if !strings.Contains(out, "greenkeeper") {
+		t.Errorf("expected usage output, got: %s", out)
+	}
+}
+
+func TestHelpOutput(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--help"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Errorf("expected exit code 0, got %d", code)
+	}
+
+	out := stdout.String()
+	expectedCommands := []string{
+		"init", "watch", "unwatch", "list", "status",
+		"daemon", "logs", "repo", "config", "clean", "version",
+	}
+	for _, cmd := range expectedCommands {
+		if !strings.Contains(out, cmd) {
+			t.Errorf("help output missing command %q in:\n%s", cmd, out)
+		}
+	}
+
+	if !strings.Contains(out, "--config") {
+		t.Errorf("help output missing --config flag")
+	}
+	if !strings.Contains(out, "--json") {
+		t.Errorf("help output missing --json flag")
+	}
+}
+
+func TestHelpCommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"help"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Errorf("expected exit code 0, got %d", code)
+	}
+
+	out := stdout.String()
+	if !strings.Contains(out, "greenkeeper") {
+		t.Errorf("expected usage output, got: %s", out)
+	}
+}
+
+func TestResolveRepoFromFlag(t *testing.T) {
+	cfg := &config.Config{
+		Repos: map[string]config.RepoConfig{
+			"myrepo": {
+				Path:     "/tmp/myrepo",
+				Owner:    "owner",
+				Repo:     "myrepo",
+				Provider: "claude",
+			},
+		},
+	}
+
+	repo, err := resolveRepo(cfg, "myrepo")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if repo.Name != "myrepo" {
+		t.Errorf("expected name 'myrepo', got %q", repo.Name)
+	}
+	if repo.Owner != "owner" {
+		t.Errorf("expected owner 'owner', got %q", repo.Owner)
+	}
+	if repo.Repo != "myrepo" {
+		t.Errorf("expected repo 'myrepo', got %q", repo.Repo)
+	}
+	if repo.Path != "/tmp/myrepo" {
+		t.Errorf("expected path '/tmp/myrepo', got %q", repo.Path)
+	}
+	if repo.Provider != "claude" {
+		t.Errorf("expected provider 'claude', got %q", repo.Provider)
+	}
+}
+
+func TestResolveRepoFromFlagLegacyFormat(t *testing.T) {
+	cfg := &config.Config{
+		Repos: map[string]config.RepoConfig{
+			"owner/myrepo": {
+				Path:     "/tmp/myrepo",
+				Provider: "claude",
+			},
+		},
+	}
+
+	repo, err := resolveRepo(cfg, "owner/myrepo")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if repo.Name != "owner/myrepo" {
+		t.Errorf("expected name 'owner/myrepo', got %q", repo.Name)
+	}
+	if repo.Owner != "owner" {
+		t.Errorf("expected owner 'owner', got %q", repo.Owner)
+	}
+	if repo.Repo != "myrepo" {
+		t.Errorf("expected repo 'myrepo', got %q", repo.Repo)
+	}
+}
+
+func TestResolveRepoNotFound(t *testing.T) {
+	cfg := &config.Config{
+		Repos: map[string]config.RepoConfig{},
+	}
+
+	_, err := resolveRepo(cfg, "nonexistent/repo")
+	if err == nil {
+		t.Fatal("expected error for nonexistent repo")
+	}
+	if !strings.Contains(err.Error(), "not registered") {
+		t.Errorf("expected 'not registered' in error, got: %v", err)
+	}
+}
+
+func TestColorDetectionNoColorFlag(t *testing.T) {
+	if detectColor(os.Stdout, true) {
+		t.Error("expected color disabled with --no-color flag")
+	}
+}
+
+func TestColorDetectionNoColorEnv(t *testing.T) {
+	os.Setenv("NO_COLOR", "1")
+	defer os.Unsetenv("NO_COLOR")
+
+	if detectColor(os.Stdout, false) {
+		t.Error("expected color disabled with NO_COLOR env")
+	}
+}
+
+func TestColorDetectionNonFile(t *testing.T) {
+	var buf bytes.Buffer
+	if detectColor(&buf, false) {
+		t.Error("expected color disabled for non-file writer")
+	}
+}
+
+func TestParseGlobalFlags(t *testing.T) {
+	opts, rest := parseGlobalFlags([]string{
+		"--config", "/tmp/cfg.toml",
+		"--no-color",
+		"--json",
+		"watch",
+		"42",
+		"--repo", "owner/repo",
+	})
+
+	if opts.ConfigPath != "/tmp/cfg.toml" {
+		t.Errorf("expected config path '/tmp/cfg.toml', got %q", opts.ConfigPath)
+	}
+	if !opts.NoColor {
+		t.Error("expected NoColor to be true")
+	}
+	if !opts.JSON {
+		t.Error("expected JSON to be true")
+	}
+	if len(rest) != 4 || rest[0] != "watch" {
+		t.Errorf("unexpected remaining args: %v", rest)
+	}
+}
+
+func TestParseGlobalFlagsDataDir(t *testing.T) {
+	opts, rest := parseGlobalFlags([]string{
+		"--data-dir", "/tmp/data",
+		"--log-level", "debug",
+		"status",
+	})
+
+	if opts.DataDir != "/tmp/data" {
+		t.Errorf("expected data dir '/tmp/data', got %q", opts.DataDir)
+	}
+	if opts.LogLevel != "debug" {
+		t.Errorf("expected log level 'debug', got %q", opts.LogLevel)
+	}
+	if len(rest) != 1 || rest[0] != "status" {
+		t.Errorf("unexpected remaining args: %v", rest)
+	}
+}
+
+func TestExtractFlag(t *testing.T) {
+	value, rest := extractFlag([]string{"42", "--repo", "owner/repo", "--dry-run"}, "--repo")
+	if value != "owner/repo" {
+		t.Errorf("expected 'owner/repo', got %q", value)
+	}
+	if len(rest) != 2 || rest[0] != "42" || rest[1] != "--dry-run" {
+		t.Errorf("unexpected remaining args: %v", rest)
+	}
+}
+
+func TestExtractBoolFlag(t *testing.T) {
+	found, rest := extractBoolFlag([]string{"42", "--dry-run", "--repo"}, "--dry-run")
+	if !found {
+		t.Error("expected flag to be found")
+	}
+	if len(rest) != 2 || rest[0] != "42" || rest[1] != "--repo" {
+		t.Errorf("unexpected remaining args: %v", rest)
+	}
+}
+
+func TestParseGitHubRemote(t *testing.T) {
+	tests := []struct {
+		url   string
+		owner string
+		repo  string
+		ok    bool
+	}{
+		{"git@github.com:owner/repo.git", "owner", "repo", true},
+		{"https://github.com/owner/repo.git", "owner", "repo", true},
+		{"https://github.com/owner/repo", "owner", "repo", true},
+		{"git@github.com:owner/repo", "owner", "repo", true},
+		{"https://gitlab.com/owner/repo", "", "", false},
+		{"not-a-url", "", "", false},
+	}
+
+	for _, tt := range tests {
+		owner, repo, ok := parseGitHubRemote(tt.url)
+		if ok != tt.ok {
+			t.Errorf("parseGitHubRemote(%q): ok=%v, want %v", tt.url, ok, tt.ok)
+		}
+		if owner != tt.owner {
+			t.Errorf("parseGitHubRemote(%q): owner=%q, want %q", tt.url, owner, tt.owner)
+		}
+		if repo != tt.repo {
+			t.Errorf("parseGitHubRemote(%q): repo=%q, want %q", tt.url, repo, tt.repo)
+		}
+	}
+}
+
+func TestTruncate(t *testing.T) {
+	if got := truncate("short", 10); got != "short" {
+		t.Errorf("expected 'short', got %q", got)
+	}
+	if got := truncate("a very long string here", 10); got != "a very ..." {
+		t.Errorf("expected 'a very ...', got %q", got)
+	}
+}
+
+func TestInitCreatesValidConfig(t *testing.T) {
+	tmpDir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--data-dir", tmpDir, "init", "--yes"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("expected exit code 0, got %d; stderr: %s; stdout: %s", code, stderr.String(), stdout.String())
+	}
+
+	cfgPath := filepath.Join(tmpDir, "config.toml")
+	if _, err := os.Stat(cfgPath); os.IsNotExist(err) {
+		t.Fatal("config.toml not created")
+	}
+
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("failed to load created config: %v", err)
+	}
+
+	if len(cfg.Providers) < 2 {
+		t.Errorf("expected at least 2 built-in providers, got %d", len(cfg.Providers))
+	}
+	if cfg.Default.Provider == "" {
+		t.Error("expected a default provider to be set")
+	}
+
+	for _, sub := range []string{"logs", "logs/sessions", "worktrees"} {
+		if _, err := os.Stat(filepath.Join(tmpDir, sub)); os.IsNotExist(err) {
+			t.Errorf("expected directory %s to be created", sub)
+		}
+	}
+}
+
+func TestWatchErrorsOnUnregisteredRepo(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	cfg := config.DefaultConfig()
+	if err := config.Save(cfg, filepath.Join(tmpDir, "config.toml")); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--data-dir", tmpDir, "watch", "42", "--repo", "nonexistent/repo"}, &stdout, &stderr)
+
+	if code != 1 {
+		t.Errorf("expected exit code 1, got %d", code)
+	}
+
+	errOut := stderr.String()
+	if !strings.Contains(errOut, "not registered") {
+		t.Errorf("expected 'not registered' error, got: %s", errOut)
+	}
+}
+
+func TestListRepoFilters(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	cfg := config.DefaultConfig()
+	cfg.Repos["alpha/repo1"] = config.RepoConfig{Path: "/tmp/repo1"}
+	cfg.Repos["beta/repo2"] = config.RepoConfig{Path: "/tmp/repo2"}
+	if err := config.Save(cfg, filepath.Join(tmpDir, "config.toml")); err != nil {
+		t.Fatal(err)
+	}
+
+	ws := store.New(filepath.Join(tmpDir, "watchlist.json"))
+	for _, e := range []model.WatchEntry{
+		{RepoName: "alpha/repo1", PRNumber: 1, Branch: "fix-1", BaseBranch: "main", Title: "Fix 1", AddedAt: time.Now()},
+		{RepoName: "alpha/repo1", PRNumber: 2, Branch: "fix-2", BaseBranch: "main", Title: "Fix 2", AddedAt: time.Now()},
+		{RepoName: "beta/repo2", PRNumber: 3, Branch: "fix-3", BaseBranch: "main", Title: "Fix 3", AddedAt: time.Now()},
+	} {
+		if err := ws.Add(e); err != nil {
+			t.Fatalf("Add: %v", err)
+		}
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--data-dir", tmpDir, "--json", "list", "--repo", "alpha/repo1"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("expected exit code 0, got %d; stderr: %s", code, stderr.String())
+	}
+
+	var entries []listEntry
+	if err := json.Unmarshal(stdout.Bytes(), &entries); err != nil {
+		t.Fatalf("JSON decode: %v; output: %s", err, stdout.String())
+	}
+
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 entries for alpha/repo1, got %d", len(entries))
+	}
+	for _, e := range entries {
+		if e.RepoName != "alpha/repo1" {
+			t.Errorf("unexpected repo in filtered list: %s", e.RepoName)
+		}
+	}
+}
+
+func TestDaemonStatusRunning(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	os.WriteFile(filepath.Join(tmpDir, "daemon.pid"), []byte(strconv.Itoa(os.Getpid())), 0644)
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--data-dir", tmpDir, "daemon", "status"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Errorf("expected exit code 0 when daemon running, got %d; stderr: %s", code, stderr.String())
+	}
+
+	out := stdout.String()
+	if !strings.Contains(out, "running") {
+		t.Errorf("expected 'running' in output, got: %s", out)
+	}
+}
+
+func TestDaemonStatusStopped(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--data-dir", tmpDir, "daemon", "status"}, &stdout, &stderr)
+
+	if code != 1 {
+		t.Errorf("expected exit code 1 when daemon stopped, got %d", code)
+	}
+
+	errOut := stderr.String()
+	if !strings.Contains(errOut, "not running") {
+		t.Errorf("expected 'not running' in output, got: %s", errOut)
+	}
+}
+
+func TestLogsDefaultsToDaemonLog(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	logDir := filepath.Join(tmpDir, "logs")
+	os.MkdirAll(logDir, 0755)
+	logContent := `{"ts":"2025-01-01T00:00:00Z","level":"info","msg":"test daemon message"}` + "\n"
+	os.WriteFile(filepath.Join(logDir, "daemon.jsonl"), []byte(logContent), 0644)
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--data-dir", tmpDir, "logs"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Errorf("expected exit code 0, got %d; stderr: %s", code, stderr.String())
+	}
+
+	out := stdout.String()
+	if !strings.Contains(out, "test daemon message") {
+		t.Errorf("expected daemon log content in output, got: %s", out)
+	}
+}
+
+func TestConfigSetUpdatesFile(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	cfg := config.DefaultConfig()
+	cfgPath := filepath.Join(tmpDir, "config.toml")
+	if err := config.Save(cfg, cfgPath); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--data-dir", tmpDir, "config", "set", "daemon.poll_interval", "60"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("expected exit code 0, got %d; stderr: %s", code, stderr.String())
+	}
+
+	updated, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatalf("failed to reload config: %v", err)
+	}
+
+	if updated.Daemon.PollInterval != 60 {
+		t.Errorf("PollInterval = %d, want 60", updated.Daemon.PollInterval)
+	}
+}
+
+func TestCleanDryRunDoesNotModify(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	config.Save(config.DefaultConfig(), filepath.Join(tmpDir, "config.toml"))
+
+	staleDir := filepath.Join(tmpDir, "worktrees", "stale-repo", "pr-1")
+	os.MkdirAll(staleDir, 0755)
+	os.WriteFile(filepath.Join(staleDir, "file.txt"), []byte("data"), 0644)
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--data-dir", tmpDir, "clean", "--dry-run"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("expected exit code 0, got %d; stderr: %s", code, stderr.String())
+	}
+
+	if _, err := os.Stat(staleDir); os.IsNotExist(err) {
+		t.Error("dry-run should not have removed the worktree")
+	}
+
+	out := stdout.String()
+	if !strings.Contains(out, "Would remove") {
+		t.Errorf("expected 'Would remove' in dry-run output, got: %s", out)
+	}
+}
+
+func TestNoColorSuppressesANSI(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	os.WriteFile(filepath.Join(tmpDir, "daemon.pid"), []byte(strconv.Itoa(os.Getpid())), 0644)
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--data-dir", tmpDir, "--no-color", "daemon", "status"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("expected exit code 0, got %d; stderr: %s", code, stderr.String())
+	}
+
+	out := stdout.String()
+	if strings.Contains(out, "\033[") {
+		t.Errorf("expected no ANSI escape codes with --no-color, got: %q", out)
+	}
+	if !strings.Contains(out, "running") {
+		t.Errorf("expected 'running' in output, got: %s", out)
+	}
+}
+
+func TestRepoAddRejectsNonGitDir(t *testing.T) {
+	tmpDir := t.TempDir()
+	nonGitDir := t.TempDir()
+
+	config.Save(config.DefaultConfig(), filepath.Join(tmpDir, "config.toml"))
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--data-dir", tmpDir, "repo", "add", "--yes", nonGitDir}, &stdout, &stderr)
+
+	if code != 1 {
+		t.Errorf("expected exit code 1 for non-git dir, got %d", code)
+	}
+
+	errOut := stderr.String()
+	if !strings.Contains(errOut, "not a git repository") {
+		t.Errorf("expected 'not a git repository' error, got: %s", errOut)
+	}
+}

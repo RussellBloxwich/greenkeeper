@@ -1,0 +1,915 @@
+#!/usr/bin/env bash
+# pr-watcher - Keep your PRs green
+# Autonomous CI fixer: monitors PRs, investigates failures, fixes code, rebases, pushes.
+#
+# Usage: prwatch <command> [args]
+#
+#   watch <PR>       Add a PR to the watchlist and start fixing
+#   unwatch <PR>     Remove a PR from the watchlist
+#   list             Show watched PRs with live CI status
+#   logs [PR]        Tail fixer logs (or daemon log)
+#   start            Start the background daemon
+#   stop             Stop the daemon
+#   status           Show daemon and fixer details
+#   clean            Remove old worktrees and logs
+#   daemon           (internal) Run the main loop
+
+set -euo pipefail
+
+# ─── Config ──────────────────────────────────────────────────────────
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SCRIPT_PATH="$SCRIPT_DIR/$(basename "$0")"
+REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+AGENT_FILE=""
+if [[ -f "$SCRIPT_DIR/greenkeeper.md" ]]; then
+  AGENT_FILE="$SCRIPT_DIR/greenkeeper.md"
+elif [[ -f "$HOME/.claude/agents/greenkeeper.md" ]]; then
+  AGENT_FILE="$HOME/.claude/agents/greenkeeper.md"
+fi
+WORKTREE_BASE="${GREENKEEPER_WORKTREE_DIR:-$HOME/.pr-worktrees}"
+LOCK_DIR="$WORKTREE_BASE/.locks"
+LOG_DIR="$WORKTREE_BASE/.logs"
+WATCHLIST="$WORKTREE_BASE/.watchlist.json"
+POLL_INTERVAL="${GREENKEEPER_POLL_INTERVAL:-300}"
+MAX_CONCURRENT="${GREENKEEPER_MAX_CONCURRENT:-2}"
+MAX_RUNTIME=32400  # 9 hours
+TMUX_SESSION="pr-watcher"
+PID_FILE="$WORKTREE_BASE/.daemon.pid"
+DAEMON_LOG="$LOG_DIR/daemon.log"
+GH_USER=""
+REPO_SLUG=""
+
+# ─── Colors ──────────────────────────────────────────────────────────
+
+if [[ -t 1 ]]; then
+  bold=$'\033[1m'   dim=$'\033[2m'   reset=$'\033[0m'
+  green=$'\033[32m' red=$'\033[31m'  yellow=$'\033[33m' cyan=$'\033[36m'
+else
+  bold="" dim="" reset="" green="" red="" yellow="" cyan=""
+fi
+
+sym_check="${green}✓${reset}"
+sym_cross="${red}✗${reset}"
+sym_dot="${yellow}●${reset}"
+sym_dash="${dim}-${reset}"
+
+# ─── Utilities ───────────────────────────────────────────────────────
+
+log() {
+  local ts
+  ts="$(date '+%Y-%m-%d %H:%M:%S')"
+  echo "[$ts] $*" >> "$DAEMON_LOG" 2>/dev/null || true
+  echo "[$ts] $*"
+}
+
+ensure_dirs() {
+  mkdir -p "$WORKTREE_BASE" "$LOCK_DIR" "$LOG_DIR"
+  [[ -f "$WATCHLIST" ]] || echo '[]' > "$WATCHLIST"
+}
+
+resolve_repo_slug() {
+  if [[ -z "$REPO_SLUG" ]]; then
+    REPO_SLUG="$(gh repo view --json nameWithOwner -q '.nameWithOwner' 2>/dev/null || echo "")"
+  fi
+}
+
+count_bugbot_comments() {
+  local pr_number=$1
+  resolve_repo_slug
+  if [[ -z "$REPO_SLUG" ]]; then
+    echo "0"
+    return
+  fi
+  local owner repo
+  owner="${REPO_SLUG%%/*}"
+  repo="${REPO_SLUG##*/}"
+  gh api graphql -f query="
+    query {
+      repository(owner: \"${owner}\", name: \"${repo}\") {
+        pullRequest(number: ${pr_number}) {
+          reviewThreads(first: 100) {
+            nodes {
+              isResolved
+              comments(first: 1) {
+                nodes { author { login } }
+              }
+            }
+          }
+        }
+      }
+    }" --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved == false and .comments.nodes[0].author.login == "cursor")] | length' 2>/dev/null || echo "0"
+}
+
+resolve_gh_user() {
+  if [[ -z "$GH_USER" ]]; then
+    GH_USER="$(gh api user --jq '.login' 2>/dev/null || echo "")"
+  fi
+}
+
+fmt_duration() {
+  local secs=$1
+  if (( secs < 60 )); then
+    echo "${secs}s"
+  elif (( secs < 3600 )); then
+    echo "$(( secs / 60 ))m"
+  else
+    local h=$(( secs / 3600 ))
+    local m=$(( (secs % 3600) / 60 ))
+    if (( m > 0 )); then
+      echo "${h}h ${m}m"
+    else
+      echo "${h}h"
+    fi
+  fi
+}
+
+# ─── Watchlist operations ────────────────────────────────────────────
+
+watchlist_add() {
+  local pr_number=$1 branch=$2 repo=$3
+  ensure_dirs
+  local now
+  now=$(date +%s)
+  local existing
+  existing=$(jq --argjson n "$pr_number" '[.[] | select(.number == $n)] | length' "$WATCHLIST")
+  if [[ "$existing" -gt 0 ]]; then
+    return 0
+  fi
+  local tmp
+  tmp=$(mktemp)
+  jq --argjson n "$pr_number" --arg b "$branch" --arg r "$repo" --argjson t "$now" \
+    '. + [{"number": $n, "branch": $b, "repo": $r, "added_at": $t}]' "$WATCHLIST" > "$tmp"
+  mv "$tmp" "$WATCHLIST"
+}
+
+watchlist_remove() {
+  local pr_number=$1
+  ensure_dirs
+  local tmp
+  tmp=$(mktemp)
+  jq --argjson n "$pr_number" '[.[] | select(.number != $n)]' "$WATCHLIST" > "$tmp"
+  mv "$tmp" "$WATCHLIST"
+}
+
+watchlist_get() {
+  ensure_dirs
+  cat "$WATCHLIST"
+}
+
+watchlist_contains() {
+  local pr_number=$1
+  local count
+  count=$(jq --argjson n "$pr_number" '[.[] | select(.number == $n)] | length' "$WATCHLIST" 2>/dev/null || echo 0)
+  [[ "$count" -gt 0 ]]
+}
+
+# ─── Process management ─────────────────────────────────────────────
+
+active_count() {
+  local count=0
+  for pidfile in "$LOCK_DIR"/*.pid; do
+    [[ -f "$pidfile" ]] || continue
+    local pid
+    pid=$(head -1 "$pidfile")
+    if kill -0 "$pid" 2>/dev/null; then
+      count=$((count + 1))
+    fi
+  done
+  echo "$count"
+}
+
+is_fixer_active() {
+  local pr_number=$1
+  local pidfile="$LOCK_DIR/${pr_number}.pid"
+  if [[ -f "$pidfile" ]]; then
+    local pid
+    pid=$(head -1 "$pidfile")
+    if kill -0 "$pid" 2>/dev/null; then
+      return 0
+    fi
+    rm -f "$pidfile"
+  fi
+  return 1
+}
+
+fixer_start_time() {
+  local pr_number=$1
+  local pidfile="$LOCK_DIR/${pr_number}.pid"
+  if [[ -f "$pidfile" ]]; then
+    sed -n '2p' "$pidfile" 2>/dev/null || echo "0"
+  else
+    echo "0"
+  fi
+}
+
+fixer_elapsed() {
+  local pr_number=$1
+  local start
+  start=$(fixer_start_time "$pr_number")
+  if [[ "$start" == "0" ]]; then
+    echo "0"
+  else
+    echo $(( $(date +%s) - start ))
+  fi
+}
+
+# ─── Worktree management ────────────────────────────────────────────
+
+setup_worktree() {
+  local pr_number=$1
+  local branch=$2
+  local worktree_path="$WORKTREE_BASE/pr-$pr_number"
+
+  if [[ -d "$worktree_path" ]]; then
+    log "Worktree exists for PR #$pr_number, syncing"
+    (
+      cd "$worktree_path"
+      git fetch origin "$branch" 2>/dev/null || true
+      git checkout "$branch" 2>/dev/null || git checkout -B "$branch" "origin/$branch" 2>/dev/null || true
+      git pull --rebase origin "$branch" 2>/dev/null || true
+    )
+    return 0
+  fi
+
+  log "Creating worktree for PR #$pr_number (branch: $branch)"
+  git fetch origin "$branch" 2>/dev/null || true
+
+  git worktree add --detach "$worktree_path" "origin/$branch" 2>/dev/null || {
+    log "ERROR: Failed to create worktree for PR #$pr_number"
+    return 1
+  }
+
+  (
+    cd "$worktree_path"
+    git checkout -B "$branch" "origin/$branch" 2>/dev/null || true
+  )
+}
+
+teardown_worktree() {
+  local pr_number=$1
+  local worktree_path="$WORKTREE_BASE/pr-$pr_number"
+
+  if [[ -d "$worktree_path" ]]; then
+    log "Removing worktree for PR #$pr_number"
+    git worktree remove --force "$worktree_path" 2>/dev/null || rm -rf "$worktree_path"
+  fi
+  rm -f "$LOCK_DIR/${pr_number}.pid"
+}
+
+# ─── Fixer spawning ─────────────────────────────────────────────────
+
+spawn_fixer() {
+  local pr_number=$1
+  local worktree_path="$WORKTREE_BASE/pr-$pr_number"
+  local fix_log="$LOG_DIR/pr-${pr_number}.log"
+
+  log "Spawning greenkeeper for PR #$pr_number"
+
+  local prompt
+  if [[ -f "$AGENT_FILE" ]]; then
+    prompt="Read your instructions from $AGENT_FILE and follow them. Fix CI for PR #${pr_number}. The worktree is already set up at $(pwd)."
+  elif [[ -f "$worktree_path/.claude/agents/greenkeeper.md" ]]; then
+    prompt="Read your instructions from .claude/agents/greenkeeper.md and follow them. Fix CI for PR #${pr_number}."
+  else
+    prompt="$(generate_inline_prompt "$pr_number")"
+  fi
+
+  (
+    cd "$worktree_path"
+    GREENKEEPER_PR="$pr_number" claude -p "$prompt" \
+      --allowedTools 'Bash,Read,Write,Edit' \
+      >> "$fix_log" 2>&1
+    local exit_code=$?
+    if [[ $exit_code -eq 0 ]]; then
+      echo "[greenkeeper] Fixer exited successfully for PR #$pr_number" >> "$fix_log"
+    else
+      echo "[greenkeeper] Fixer exited with code $exit_code for PR #$pr_number" >> "$fix_log"
+    fi
+  ) &
+
+  local fixer_pid=$!
+  local now
+  now=$(date +%s)
+  printf '%s\n%s\n' "$fixer_pid" "$now" > "$LOCK_DIR/${pr_number}.pid"
+  log "Fixer PID $fixer_pid for PR #$pr_number"
+}
+
+generate_inline_prompt() {
+  local pr_number=$1
+  cat <<PROMPT
+You are the greenkeeper agent. Your job is to get PR #${pr_number} into a mergeable, CI-green state with all cursor[bot] review comments resolved.
+
+EACH ITERATION -- THREE STEPS:
+
+STEP 1: CHECK MERGE STATE (do this FIRST, every iteration)
+Run: gh pr view ${pr_number} --json mergeable,mergeStateStatus,baseRefName -q '{mergeable,mergeStateStatus,baseRefName}'
+- If mergeable is "CONFLICTING" or mergeStateStatus is "DIRTY":
+  1. git fetch origin <baseRefName>
+  2. git rebase origin/<baseRefName>
+  3. If conflicts: read each conflicted file, resolve intelligently, git add, git rebase --continue
+  4. If unsalvageable: git rebase --abort, log, continue to step 2
+  5. After successful rebase: git push --force-with-lease
+  6. Sleep 120 seconds (let CI restart), then start next iteration
+- If mergeable is "UNKNOWN": sleep 30 seconds, re-check
+- If mergeable is "MERGEABLE": proceed to step 2
+
+STEP 2: CHECK CI STATUS
+Run: gh pr view ${pr_number} --json statusCheckRollup --jq '.statusCheckRollup[] | {name,status,conclusion}'
+- If ALL checks pass (no FAILURE, all completed):
+  Verify: gh pr view ${pr_number} --json mergeable -q '.mergeable'
+  If "MERGEABLE": proceed to step 3
+  If "CONFLICTING": go back to step 1
+  If "UNKNOWN": sleep 30, re-check
+- If checks still pending, no failures: sleep 120 seconds, repeat
+- If failures detected:
+  a. Extract job ID from failed check URL (last numeric segment)
+  b. Get logs: gh api repos/{owner}/{repo}/actions/jobs/JOB_ID/logs (determine owner/repo from git remote)
+  c. If flaky (playwright + TimeoutError): gh run rerun RUN_ID --failed, continue monitoring
+  d. If lint/format: run task prettier or task eslint -- --fix --quiet
+  e. If type error: read file, fix, run task tsbuild
+  f. If test failure: read test + source, fix source code
+  g. After fixing: run task pre-push, commit with short message, git push --no-verify
+  h. Continue monitoring
+
+STEP 3: RESOLVE cursor[bot] REVIEW COMMENTS
+Determine owner/repo from: gh repo view --json nameWithOwner -q '.nameWithOwner'
+Fetch comments: gh api repos/{owner}/{repo}/pulls/${pr_number}/comments --paginate --jq '[.[] | select(.user.login == "cursor[bot]") | {id, path, line: .original_line, body}]'
+- If no cursor[bot] comments: log success and EXIT
+- For each comment:
+  1. Extract description from between <!-- DESCRIPTION START --> and <!-- DESCRIPTION END -->
+  2. Extract file locations from between <!-- LOCATIONS START and LOCATIONS END -->
+  3. Read the referenced files and lines
+  4. If valid bug: fix the code, run task pre-push, commit, git push --no-verify
+  5. If false positive or already addressed: skip it
+  6. After fixing all valid issues, go back to step 1 (CI will re-run)
+- If no fixes were needed (all false positives): log success and EXIT
+
+LIMITS: Unlimited fix attempts. Max 270 iterations (~9 hours). Keep fixes minimal.
+PUSH: Use --force-with-lease (safe). Never --force.
+PROMPT
+}
+
+# ─── Daemon cleanup loop ────────────────────────────────────────────
+
+cleanup_finished() {
+  for pidfile in "$LOCK_DIR"/*.pid; do
+    [[ -f "$pidfile" ]] || continue
+    local pr_number pid
+    pr_number=$(basename "$pidfile" .pid)
+    pid=$(head -1 "$pidfile")
+
+    if ! kill -0 "$pid" 2>/dev/null; then
+      log "Fixer for PR #$pr_number (PID $pid) has exited"
+      rm -f "$pidfile"
+
+      local ci_failures mergeable
+      ci_failures=$(gh pr view "$pr_number" --json statusCheckRollup \
+        --jq '[.statusCheckRollup[] | select(.conclusion == "FAILURE")] | length' 2>/dev/null || echo "-1")
+      mergeable=$(gh pr view "$pr_number" --json mergeable -q '.mergeable' 2>/dev/null || echo "UNKNOWN")
+
+      if [[ "$ci_failures" == "0" && "$mergeable" == "MERGEABLE" ]]; then
+        local bugbot_count
+        bugbot_count=$(count_bugbot_comments "$pr_number")
+        if [[ "$bugbot_count" == "0" ]]; then
+          log "CI green + mergeable + no bugbot comments for PR #$pr_number — removing from watchlist"
+          watchlist_remove "$pr_number"
+          teardown_worktree "$pr_number"
+        else
+          log "PR #$pr_number has $bugbot_count unresolved bugbot comment(s) — will re-spawn"
+        fi
+      elif [[ "$mergeable" == "CONFLICTING" ]]; then
+        log "PR #$pr_number has merge conflicts — will re-spawn to rebase"
+      else
+        log "CI still failing for PR #$pr_number — will re-spawn on next cycle"
+      fi
+    else
+      # Check if fixer has exceeded max runtime
+      local start_ts elapsed
+      start_ts=$(sed -n '2p' "$pidfile" 2>/dev/null || echo "0")
+      if [[ "$start_ts" != "0" ]]; then
+        elapsed=$(( $(date +%s) - start_ts ))
+        if (( elapsed > MAX_RUNTIME )); then
+          log "Fixer for PR #$pr_number exceeded ${MAX_RUNTIME}s runtime, killing"
+          kill "$pid" 2>/dev/null || true
+          rm -f "$pidfile"
+        fi
+      fi
+    fi
+  done
+}
+
+# ─── Daemon main loop ───────────────────────────────────────────────
+
+cmd_daemon() {
+  ensure_dirs
+  resolve_gh_user
+  echo $$ > "$PID_FILE"
+  log "Daemon started (PID $$, polling every ${POLL_INTERVAL}s, max concurrent: $MAX_CONCURRENT)"
+
+  trap 'log "Daemon shutting down"; rm -f "$PID_FILE"; exit 0' SIGTERM SIGINT
+
+  while true; do
+    cleanup_finished
+
+    # Process watchlist entries
+    local watched
+    watched=$(watchlist_get)
+    local watch_count
+    watch_count=$(echo "$watched" | jq 'length' 2>/dev/null || echo 0)
+
+    if [[ "$watch_count" -gt 0 ]]; then
+      echo "$watched" | jq -c '.[]' | while read -r entry; do
+        local pr_number branch
+        pr_number=$(echo "$entry" | jq -r '.number')
+        branch=$(echo "$entry" | jq -r '.branch')
+
+        if is_fixer_active "$pr_number"; then
+          continue
+        fi
+
+        # Check if CI is already green before spawning
+        local ci_failures
+        ci_failures=$(gh pr view "$pr_number" --json statusCheckRollup \
+          --jq '[.statusCheckRollup[] | select(.conclusion == "FAILURE")] | length' 2>/dev/null || echo "-1")
+
+        local ci_pending
+        ci_pending=$(gh pr view "$pr_number" --json statusCheckRollup \
+          --jq '[.statusCheckRollup[] | select(.status == "IN_PROGRESS" or .status == "QUEUED" or .status == "PENDING")] | length' 2>/dev/null || echo "0")
+
+        local mergeable bugbot_count
+        mergeable=$(gh pr view "$pr_number" --json mergeable -q '.mergeable' 2>/dev/null || echo "UNKNOWN")
+        bugbot_count=$(count_bugbot_comments "$pr_number")
+
+        if [[ "$ci_failures" == "0" && "$ci_pending" == "0" && "$mergeable" == "MERGEABLE" && "$bugbot_count" == "0" ]]; then
+          log "PR #$pr_number fully clean — removing from watchlist"
+          watchlist_remove "$pr_number"
+          teardown_worktree "$pr_number"
+          continue
+        fi
+
+        # Spawn fixer if there are CI failures, merge conflicts, or bugbot comments
+        local needs_fix=false
+        if [[ "$ci_failures" -gt 0 ]]; then needs_fix=true; fi
+        if [[ "$mergeable" == "CONFLICTING" ]]; then needs_fix=true; fi
+        if [[ "$bugbot_count" -gt 0 ]]; then needs_fix=true; fi
+
+        if [[ "$needs_fix" == "true" ]]; then
+          local current
+          current=$(active_count)
+          if (( current >= MAX_CONCURRENT )); then
+            log "Max concurrent fixers ($MAX_CONCURRENT), deferring PR #$pr_number"
+            break
+          fi
+
+          if setup_worktree "$pr_number" "$branch"; then
+            spawn_fixer "$pr_number"
+          fi
+        fi
+      done
+    fi
+
+    # Auto-watch PRs that need attention (CI failures, merge conflicts, bugbot comments)
+    resolve_gh_user
+    if [[ -n "$GH_USER" ]]; then
+      local open_prs
+      open_prs=$(gh pr list --author "$GH_USER" --state open \
+        --json number,headRefName,mergeable \
+        --jq '[.[] | {number, branch: .headRefName, mergeable}]' 2>/dev/null || echo "[]")
+
+      echo "$open_prs" | jq -c '.[]' 2>/dev/null | while read -r pr_json; do
+        local pr_number branch pr_mergeable
+        pr_number=$(echo "$pr_json" | jq -r '.number')
+        branch=$(echo "$pr_json" | jq -r '.branch')
+        pr_mergeable=$(echo "$pr_json" | jq -r '.mergeable')
+
+        if watchlist_contains "$pr_number"; then
+          continue
+        fi
+
+        local needs_watch=false reason=""
+
+        # Check CI failures
+        local ci_failures
+        ci_failures=$(gh pr view "$pr_number" --json statusCheckRollup \
+          --jq '[.statusCheckRollup[] | select(.conclusion == "FAILURE")] | length' 2>/dev/null || echo "0")
+        if [[ "$ci_failures" -gt 0 ]]; then
+          needs_watch=true
+          reason="CI failing"
+        fi
+
+        # Check merge conflicts
+        if [[ "$pr_mergeable" == "CONFLICTING" ]]; then
+          needs_watch=true
+          reason="merge conflict"
+        fi
+
+        # Check unresolved bugbot comments
+        if [[ "$needs_watch" == "false" ]]; then
+          local bugbot_count
+          bugbot_count=$(count_bugbot_comments "$pr_number")
+          if [[ "$bugbot_count" -gt 0 ]]; then
+            needs_watch=true
+            reason="$bugbot_count bugbot comment(s)"
+          fi
+        fi
+
+        if [[ "$needs_watch" == "true" ]]; then
+          log "Auto-watching PR #$pr_number ($reason)"
+          watchlist_add "$pr_number" "$branch" "$REPO_ROOT"
+        fi
+      done
+    fi
+
+    sleep "$POLL_INTERVAL"
+  done
+}
+
+# ─── Commands ────────────────────────────────────────────────────────
+
+cmd_watch() {
+  local pr_number="${1:-}"
+  if [[ -z "$pr_number" ]]; then
+    echo "${bold}Usage:${reset} prwatch watch <PR_NUMBER>"
+    exit 1
+  fi
+
+  ensure_dirs
+
+  local pr_info
+  pr_info=$(gh pr view "$pr_number" --json number,headRefName,title,baseRefName 2>/dev/null || echo "")
+  if [[ -z "$pr_info" ]]; then
+    echo "${red}Could not find PR #$pr_number${reset}"
+    exit 1
+  fi
+
+  local branch title
+  branch=$(echo "$pr_info" | jq -r '.headRefName')
+  title=$(echo "$pr_info" | jq -r '.title')
+
+  watchlist_add "$pr_number" "$branch" "$REPO_ROOT"
+  echo "${sym_check} Watching ${bold}PR #$pr_number${reset}  ${dim}$branch${reset}"
+  echo "  ${dim}$title${reset}"
+
+  if is_fixer_active "$pr_number"; then
+    echo "  Fixer already running"
+  else
+    echo "  Starting fixer..."
+    if setup_worktree "$pr_number" "$branch"; then
+      spawn_fixer "$pr_number"
+      echo "  ${sym_check} Fixer started. Tail: ${cyan}prwatch logs $pr_number${reset}"
+    else
+      echo "  ${sym_cross} Failed to set up worktree"
+    fi
+  fi
+}
+
+cmd_unwatch() {
+  local pr_number="${1:-}"
+  if [[ -z "$pr_number" ]]; then
+    echo "${bold}Usage:${reset} prwatch unwatch <PR_NUMBER>"
+    exit 1
+  fi
+
+  ensure_dirs
+
+  if ! watchlist_contains "$pr_number"; then
+    echo "${dim}PR #$pr_number is not being watched${reset}"
+    return 0
+  fi
+
+  # Kill active fixer
+  if is_fixer_active "$pr_number"; then
+    local pid
+    pid=$(head -1 "$LOCK_DIR/${pr_number}.pid")
+    kill "$pid" 2>/dev/null || true
+    rm -f "$LOCK_DIR/${pr_number}.pid"
+    echo "  Stopped fixer (PID $pid)"
+  fi
+
+  watchlist_remove "$pr_number"
+  echo "${sym_check} Unwatched ${bold}PR #$pr_number${reset}"
+
+  # Optionally clean up worktree
+  local worktree_path="$WORKTREE_BASE/pr-$pr_number"
+  if [[ -d "$worktree_path" ]]; then
+    teardown_worktree "$pr_number"
+    echo "  Cleaned up worktree"
+  fi
+}
+
+cmd_list() {
+  ensure_dirs
+
+  local watched
+  watched=$(watchlist_get)
+  local count
+  count=$(echo "$watched" | jq 'length' 2>/dev/null || echo 0)
+
+  if [[ "$count" == "0" ]]; then
+    echo "${dim}No PRs being watched${reset}"
+    echo ""
+    echo "Add one: ${cyan}prwatch watch <PR_NUMBER>${reset}"
+    return
+  fi
+
+  printf "${bold}%-8s %-36s %-14s %s${reset}\n" "PR" "Branch" "CI" "Fixer"
+
+  echo "$watched" | jq -c '.[]' | while read -r entry; do
+    local pr_number branch
+    pr_number=$(echo "$entry" | jq -r '.number')
+    branch=$(echo "$entry" | jq -r '.branch')
+
+    # Truncate long branch names
+    if [[ ${#branch} -gt 34 ]]; then
+      branch="${branch:0:31}..."
+    fi
+
+    # Get live CI status
+    local ci_status ci_label
+    local failures pending
+    failures=$(gh pr view "$pr_number" --json statusCheckRollup \
+      --jq '[.statusCheckRollup[] | select(.conclusion == "FAILURE")] | length' 2>/dev/null || echo "-1")
+    pending=$(gh pr view "$pr_number" --json statusCheckRollup \
+      --jq '[.statusCheckRollup[] | select(.status == "IN_PROGRESS" or .status == "QUEUED" or .status == "PENDING")] | length' 2>/dev/null || echo "0")
+
+    local mergeable
+    mergeable=$(gh pr view "$pr_number" --json mergeable -q '.mergeable' 2>/dev/null || echo "UNKNOWN")
+    local bugbot_count
+    bugbot_count=$(count_bugbot_comments "$pr_number")
+
+    if [[ "$failures" == "-1" ]]; then
+      ci_label="${sym_dash} unknown"
+    elif [[ "$mergeable" == "CONFLICTING" ]]; then
+      ci_label="${sym_cross} conflict"
+    elif [[ "$failures" -gt 0 ]]; then
+      ci_label="${sym_cross} failing"
+    elif [[ "$pending" -gt 0 ]]; then
+      ci_label="${sym_dot} pending"
+    elif [[ "$bugbot_count" -gt 0 ]]; then
+      ci_label="${sym_dot} ${bugbot_count} bugs"
+    else
+      ci_label="${sym_check} clean"
+    fi
+
+    # Get fixer status
+    local fixer_label
+    if is_fixer_active "$pr_number"; then
+      local elapsed
+      elapsed=$(fixer_elapsed "$pr_number")
+      fixer_label="${green}running${reset} ($(fmt_duration "$elapsed"))"
+    else
+      if [[ "$failures" -gt 0 ]]; then
+        fixer_label="${dim}waiting${reset}"
+      else
+        fixer_label="${dim}idle${reset}"
+      fi
+    fi
+
+    printf "%-8s %-36s %-14s %s\n" "#$pr_number" "$branch" "$ci_label" "$fixer_label"
+  done
+}
+
+cmd_status() {
+  ensure_dirs
+
+  echo ""
+
+  # Daemon status
+  local daemon_status
+  if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+    local dpid
+    dpid=$(cat "$PID_FILE")
+    daemon_status="${green}running${reset} (PID $dpid)"
+  else
+    daemon_status="${red}stopped${reset}"
+  fi
+  printf "  ${bold}Daemon${reset}    %s\n" "$daemon_status"
+
+  # Watchlist count
+  local watch_count
+  watch_count=$(jq 'length' "$WATCHLIST" 2>/dev/null || echo 0)
+  printf "  ${bold}Watched${reset}   %s PRs\n" "$watch_count"
+
+  # Fixer count
+  local active
+  active=$(active_count)
+  printf "  ${bold}Fixers${reset}    %s/%s active\n" "$active" "$MAX_CONCURRENT"
+
+  echo ""
+
+  # Per-PR details
+  local watched
+  watched=$(watchlist_get)
+  echo "$watched" | jq -c '.[]' 2>/dev/null | while read -r entry; do
+    local pr_number branch
+    pr_number=$(echo "$entry" | jq -r '.number')
+    branch=$(echo "$entry" | jq -r '.branch')
+
+    echo "  ${bold}PR #$pr_number${reset}  ${dim}$branch${reset}"
+
+    if is_fixer_active "$pr_number"; then
+      local pid elapsed
+      pid=$(head -1 "$LOCK_DIR/${pr_number}.pid")
+      elapsed=$(fixer_elapsed "$pr_number")
+      echo "    Fixer: ${green}running${reset} (PID $pid, $(fmt_duration "$elapsed"))"
+    elif [[ -f "$LOG_DIR/pr-${pr_number}.log" ]]; then
+      local last_line
+      last_line=$(tail -1 "$LOG_DIR/pr-${pr_number}.log" 2>/dev/null || echo "")
+      if [[ "$last_line" == *"successfully"* ]]; then
+        echo "    Fixer: ${green}completed${reset}"
+      else
+        echo "    Fixer: ${dim}waiting for next cycle${reset}"
+      fi
+    else
+      echo "    Fixer: ${dim}not started${reset}"
+    fi
+    echo ""
+  done
+
+  if [[ "$watch_count" == "0" ]]; then
+    echo "  ${dim}No PRs being watched${reset}"
+    echo ""
+  fi
+}
+
+cmd_start() {
+  ensure_dirs
+
+  if [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+    echo "${yellow}pr-watcher is already running${reset} (PID $(cat "$PID_FILE"))"
+    return 1
+  fi
+
+  if ! command -v tmux &>/dev/null; then
+    echo "${dim}tmux not found — running in foreground${reset}"
+    cmd_daemon
+    return
+  fi
+
+  if tmux has-session -t "$TMUX_SESSION" 2>/dev/null; then
+    echo "${yellow}tmux session '$TMUX_SESSION' already exists${reset}"
+    echo "  Attach: ${cyan}tmux attach -t $TMUX_SESSION${reset}"
+    return 1
+  fi
+
+  tmux new-session -d -s "$TMUX_SESSION" "cd '$REPO_ROOT' && '$SCRIPT_PATH' daemon"
+  echo "${sym_check} ${bold}pr-watcher started${reset}"
+  echo ""
+  echo "  Attach:  ${cyan}tmux attach -t $TMUX_SESSION${reset}"
+  echo "  Status:  ${cyan}prwatch status${reset}"
+  echo "  Stop:    ${cyan}prwatch stop${reset}"
+}
+
+cmd_stop() {
+  if [[ -f "$PID_FILE" ]]; then
+    local pid
+    pid=$(cat "$PID_FILE")
+    if kill -0 "$pid" 2>/dev/null; then
+      kill "$pid"
+      rm -f "$PID_FILE"
+      echo "${sym_check} Stopped daemon (PID $pid)"
+
+      if tmux has-session -t "$TMUX_SESSION" 2>/dev/null; then
+        tmux kill-session -t "$TMUX_SESSION" 2>/dev/null || true
+      fi
+      return
+    fi
+    rm -f "$PID_FILE"
+  fi
+
+  if tmux has-session -t "$TMUX_SESSION" 2>/dev/null; then
+    tmux kill-session -t "$TMUX_SESSION"
+    echo "${sym_check} Killed tmux session"
+    return
+  fi
+
+  echo "${dim}pr-watcher is not running${reset}"
+}
+
+cmd_logs() {
+  ensure_dirs
+  local pr_number="${1:-}"
+
+  if [[ -n "$pr_number" ]]; then
+    local logfile="$LOG_DIR/pr-${pr_number}.log"
+    if [[ -f "$logfile" ]]; then
+      echo "${dim}Tailing logs for PR #$pr_number  (Ctrl-C to stop)${reset}"
+      echo ""
+      tail -f "$logfile"
+    else
+      echo "${dim}No logs for PR #$pr_number${reset}"
+      exit 1
+    fi
+  else
+    if [[ -f "$DAEMON_LOG" ]]; then
+      echo "${dim}Tailing daemon log  (Ctrl-C to stop)${reset}"
+      echo ""
+      tail -f "$DAEMON_LOG"
+    else
+      echo "${dim}No daemon log found${reset}"
+      exit 1
+    fi
+  fi
+}
+
+cmd_clean() {
+  ensure_dirs
+
+  echo "${bold}Cleaning up...${reset}"
+  local cleaned=0
+
+  # Remove worktrees for PRs not in watchlist
+  for wt in "$WORKTREE_BASE"/pr-*; do
+    [[ -d "$wt" ]] || continue
+    local dir_name pr_number
+    dir_name=$(basename "$wt")
+    pr_number="${dir_name#pr-}"
+
+    if ! watchlist_contains "$pr_number"; then
+      # Check if PR is merged/closed
+      local pr_state
+      pr_state=$(gh pr view "$pr_number" --json state -q '.state' 2>/dev/null || echo "UNKNOWN")
+
+      if [[ "$pr_state" != "OPEN" ]] || ! watchlist_contains "$pr_number"; then
+        teardown_worktree "$pr_number"
+        echo "  ${sym_check} Removed worktree for PR #$pr_number ($pr_state)"
+        cleaned=$((cleaned + 1))
+      fi
+    fi
+  done
+
+  # Remove stale log files
+  for logfile in "$LOG_DIR"/pr-*.log; do
+    [[ -f "$logfile" ]] || continue
+    local fname pr_number
+    fname=$(basename "$logfile" .log)
+    pr_number="${fname#pr-}"
+
+    if ! watchlist_contains "$pr_number"; then
+      rm -f "$logfile"
+      echo "  ${sym_check} Removed logs for PR #$pr_number"
+      cleaned=$((cleaned + 1))
+    fi
+  done
+
+  # Remove stale lock files
+  for pidfile in "$LOCK_DIR"/*.pid; do
+    [[ -f "$pidfile" ]] || continue
+    local pr_number pid
+    pr_number=$(basename "$pidfile" .pid)
+    pid=$(head -1 "$pidfile")
+    if ! kill -0 "$pid" 2>/dev/null; then
+      rm -f "$pidfile"
+      cleaned=$((cleaned + 1))
+    fi
+  done
+
+  if [[ "$cleaned" == "0" ]]; then
+    echo "  ${dim}Nothing to clean${reset}"
+  else
+    echo ""
+    echo "  Cleaned $cleaned item(s)"
+  fi
+}
+
+# ─── Main ────────────────────────────────────────────────────────────
+
+cmd="${1:-}"
+shift 2>/dev/null || true
+
+case "$cmd" in
+  watch)   cmd_watch "$@" ;;
+  unwatch) cmd_unwatch "$@" ;;
+  list)    cmd_list ;;
+  start)   cmd_start ;;
+  stop)    cmd_stop ;;
+  status)  cmd_status ;;
+  logs)    cmd_logs "$@" ;;
+  clean)   cmd_clean ;;
+  daemon)  cmd_daemon ;;
+  # Legacy alias
+  fix)     cmd_watch "$@" ;;
+  *)
+    echo ""
+    echo "  ${bold}prwatch${reset} ${dim}— Keep your PRs green${reset}"
+    echo ""
+    echo "  ${bold}Usage:${reset} prwatch <command> [args]"
+    echo ""
+    echo "  ${cyan}watch${reset} <PR>       Add a PR to the watchlist and start fixing"
+    echo "  ${cyan}unwatch${reset} <PR>     Remove a PR from the watchlist"
+    echo "  ${cyan}list${reset}             Show watched PRs with live CI status"
+    echo "  ${cyan}logs${reset} [PR]        Tail fixer logs (or daemon log)"
+    echo "  ${cyan}start${reset}            Start the background daemon"
+    echo "  ${cyan}stop${reset}             Stop the daemon"
+    echo "  ${cyan}status${reset}           Show daemon and fixer details"
+    echo "  ${cyan}clean${reset}            Remove old worktrees and logs"
+    echo ""
+    echo "  ${dim}Environment:${reset}"
+    echo "  ${dim}  GREENKEEPER_POLL_INTERVAL   Poll interval in seconds (default: 300)${reset}"
+    echo "  ${dim}  GREENKEEPER_MAX_CONCURRENT  Max concurrent fixers (default: 2)${reset}"
+    echo "  ${dim}  GREENKEEPER_WORKTREE_DIR    Worktree base dir (default: ~/.pr-worktrees)${reset}"
+    echo ""
+    exit 1
+    ;;
+esac

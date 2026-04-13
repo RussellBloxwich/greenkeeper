@@ -1,0 +1,113 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/russellhaering/greenkeeper/internal/store"
+)
+
+func runClean(app *App, args []string) error {
+	repoFilter, args := extractFlag(args, "--repo")
+	all, args := extractBoolFlag(args, "--all")
+	dryRun, _ := extractBoolFlag(args, "--dry-run")
+
+	dataDir := app.DataDir()
+	ws := store.New(app.WatchStorePath())
+
+	entries, err := ws.List()
+	if err != nil {
+		return fmt.Errorf("reading watchlist: %w", err)
+	}
+
+	activeWorktrees := make(map[string]bool)
+	for _, e := range entries {
+		key := filepath.Join(e.RepoName, fmt.Sprintf("pr-%d", e.PRNumber))
+		activeWorktrees[key] = true
+	}
+
+	worktreeRoot := filepath.Join(dataDir, "worktrees")
+	removedWorktrees := 0
+
+	if info, err := os.Stat(worktreeRoot); err == nil && info.IsDir() {
+		err := filepath.Walk(worktreeRoot, func(path string, info os.FileInfo, err error) error {
+			if err != nil || !info.IsDir() {
+				return nil
+			}
+
+			rel, err := filepath.Rel(worktreeRoot, path)
+			if err != nil || rel == "." {
+				return nil
+			}
+
+			parts := strings.Split(rel, string(filepath.Separator))
+			dirName := parts[len(parts)-1]
+			if !strings.HasPrefix(dirName, "pr-") {
+				return nil
+			}
+
+			repoName := strings.Join(parts[:len(parts)-1], "/")
+			if repoFilter != "" && repoName != repoFilter {
+				return filepath.SkipDir
+			}
+
+			if !activeWorktrees[rel] || all {
+				if dryRun {
+					app.Printf("  Would remove worktree: %s\n", rel)
+				} else {
+					os.RemoveAll(path)
+					app.Printf("  %s Removed worktree: %s\n", app.SuccessIcon(), rel)
+				}
+				removedWorktrees++
+				return filepath.SkipDir
+			}
+
+			return filepath.SkipDir
+		})
+		if err != nil {
+			app.Errorf("Warning: error walking worktrees: %v\n", err)
+		}
+	}
+
+	removedLogs := 0
+	sessLogDir := filepath.Join(dataDir, "logs", "sessions")
+	if info, err := os.Stat(sessLogDir); err == nil && info.IsDir() {
+		logEntries, _ := os.ReadDir(sessLogDir)
+		cutoff := time.Now().Add(-7 * 24 * time.Hour)
+
+		for _, entry := range logEntries {
+			if entry.IsDir() {
+				continue
+			}
+			finfo, err := entry.Info()
+			if err != nil {
+				continue
+			}
+			if finfo.ModTime().Before(cutoff) || all {
+				logPath := filepath.Join(sessLogDir, entry.Name())
+				if dryRun {
+					app.Printf("  Would remove log: %s\n", entry.Name())
+				} else {
+					os.Remove(logPath)
+					app.Printf("  %s Removed log: %s\n", app.SuccessIcon(), entry.Name())
+				}
+				removedLogs++
+			}
+		}
+	}
+
+	if removedWorktrees == 0 && removedLogs == 0 {
+		app.Printf("Nothing to clean.\n")
+	} else {
+		action := "Removed"
+		if dryRun {
+			action = "Would remove"
+		}
+		app.Printf("\n%s %d worktree(s), %d log file(s)\n", action, removedWorktrees, removedLogs)
+	}
+
+	return nil
+}
