@@ -41,6 +41,7 @@ const (
 	colorRed    = "\033[31m"
 	colorGreen  = "\033[32m"
 	colorYellow = "\033[33m"
+	colorBlue   = "\033[34m"
 	colorDim    = "\033[2m"
 	colorBold   = "\033[1m"
 )
@@ -63,6 +64,7 @@ func (a *App) colorize(code, s string) string {
 func (a *App) Green(s string) string  { return a.colorize(colorGreen, s) }
 func (a *App) Red(s string) string    { return a.colorize(colorRed, s) }
 func (a *App) Yellow(s string) string { return a.colorize(colorYellow, s) }
+func (a *App) Blue(s string) string   { return a.colorize(colorBlue, s) }
 func (a *App) Dim(s string) string    { return a.colorize(colorDim, s) }
 func (a *App) Bold(s string) string   { return a.colorize(colorBold, s) }
 
@@ -72,6 +74,7 @@ func (a *App) PendingIcon() string  { return a.Yellow("●") }
 func (a *App) ActiveIcon() string   { return a.Red("⚡") }
 func (a *App) InactiveIcon() string { return a.Dim("-") }
 func (a *App) WarnIcon() string     { return a.Yellow("!") }
+func (a *App) InfoIcon() string     { return a.Blue("i") }
 
 func (a *App) DataDir() string {
 	if a.Opts.DataDir != "" {
