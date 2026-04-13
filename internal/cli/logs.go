@@ -100,6 +100,12 @@ func showLog(app *App, path string, numLines int, follow bool) error {
 		return fmt.Errorf("log file not found: %s", path)
 	}
 
+	if follow {
+		app.Printf("%s\n", app.Dim(fmt.Sprintf("-- following %s --", filepath.Base(path))))
+	} else {
+		app.Printf("%s\n", app.Dim(fmt.Sprintf("-- %s (last %d lines) --", filepath.Base(path), numLines)))
+	}
+
 	lines, err := tailLines(path, numLines)
 	if err != nil {
 		return fmt.Errorf("reading log: %w", err)

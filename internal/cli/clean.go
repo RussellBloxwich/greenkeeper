@@ -56,7 +56,7 @@ func runClean(app *App, args []string) error {
 
 			if !activeWorktrees[rel] || all {
 				if dryRun {
-					app.Printf("  Would remove worktree: %s\n", rel)
+					app.Printf("  %s Would remove worktree: %s\n", app.Dim("(dry-run)"), rel)
 				} else {
 					os.RemoveAll(path)
 					app.Printf("  %s Removed worktree: %s\n", app.SuccessIcon(), rel)
@@ -68,7 +68,7 @@ func runClean(app *App, args []string) error {
 			return filepath.SkipDir
 		})
 		if err != nil {
-			app.Errorf("Warning: error walking worktrees: %v\n", err)
+			app.Errorf("%s Error walking worktrees: %v\n", app.WarnIcon(), err)
 		}
 	}
 
@@ -89,7 +89,7 @@ func runClean(app *App, args []string) error {
 			if finfo.ModTime().Before(cutoff) || all {
 				logPath := filepath.Join(sessLogDir, entry.Name())
 				if dryRun {
-					app.Printf("  Would remove log: %s\n", entry.Name())
+					app.Printf("  %s Would remove log: %s\n", app.Dim("(dry-run)"), entry.Name())
 				} else {
 					os.Remove(logPath)
 					app.Printf("  %s Removed log: %s\n", app.SuccessIcon(), entry.Name())
@@ -102,11 +102,12 @@ func runClean(app *App, args []string) error {
 	if removedWorktrees == 0 && removedLogs == 0 {
 		app.Printf("Nothing to clean.\n")
 	} else {
-		action := "Removed"
+		summary := fmt.Sprintf("%d worktree(s), %d log file(s)", removedWorktrees, removedLogs)
 		if dryRun {
-			action = "Would remove"
+			app.Printf("\n%s %s\n", app.Dim("Would remove"), app.Dim(summary))
+		} else {
+			app.Printf("\n%s %s\n", app.Green("Removed"), summary)
 		}
-		app.Printf("\n%s %d worktree(s), %d log file(s)\n", action, removedWorktrees, removedLogs)
 	}
 
 	return nil

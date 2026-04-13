@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/russellhaering/greenkeeper/internal/config"
@@ -194,8 +195,14 @@ func runRepoList(app *App, _ []string) error {
 			Provider   string `json:"provider,omitempty"`
 			PRsWatched int    `json:"prs_watched"`
 		}
+		var names []string
+		for name := range cfg.Repos {
+			names = append(names, name)
+		}
+		sort.Strings(names)
 		var entries []repoEntry
-		for name, rc := range cfg.Repos {
+		for _, name := range names {
+			rc := cfg.Repos[name]
 			entries = append(entries, repoEntry{
 				Name:       name,
 				Path:       rc.Path,
@@ -209,7 +216,15 @@ func runRepoList(app *App, _ []string) error {
 	}
 
 	app.Printf("%-30s %-50s %-12s %s\n", "REPO", "PATH", "PROVIDER", "PRs WATCHED")
-	for name, rc := range cfg.Repos {
+
+	repoNames := make([]string, 0, len(cfg.Repos))
+	for name := range cfg.Repos {
+		repoNames = append(repoNames, name)
+	}
+	sort.Strings(repoNames)
+
+	for _, name := range repoNames {
+		rc := cfg.Repos[name]
 		prov := rc.Provider
 		if prov == "" {
 			prov = app.Dim("(default)")

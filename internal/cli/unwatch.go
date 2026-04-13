@@ -48,7 +48,7 @@ func runUnwatch(app *App, args []string) error {
 		wm := worktree.New(app.DataDir())
 		if wm.Exists(repo.Name, prNumber) {
 			if err := wm.Remove(repo.Name, prNumber, repo.Path); err != nil {
-				app.Errorf("Warning: failed to remove worktree: %v\n", err)
+				app.Errorf("%s Failed to remove worktree: %v\n", app.WarnIcon(), err)
 			} else {
 				app.Printf("  %s Removed worktree\n", app.SuccessIcon())
 			}
@@ -77,7 +77,7 @@ func killActiveSession(app *App, repoName string, prNumber int) {
 			return
 		}
 		if err := syscall.Kill(s.PID, syscall.SIGTERM); err != nil {
-			app.Errorf("Warning: failed to terminate session process (PID %d): %v\n", s.PID, err)
+			app.Errorf("%s Failed to terminate session process (PID %d): %v\n", app.WarnIcon(), s.PID, err)
 			return
 		}
 

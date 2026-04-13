@@ -73,9 +73,13 @@ func runStatus(app *App, args []string) error {
 	app.Printf("%-10s %d PRs\n", "Watched", watchedCount)
 
 	if hasSessionInfo {
-		app.Printf("%-10s %d/%d active (global limit: %d)\n", "Sessions", activeCount, globalLimit, globalLimit)
+		countStr := fmt.Sprintf("%d/%d", activeCount, globalLimit)
+		if activeCount > 0 {
+			countStr = app.Green(countStr)
+		}
+		app.Printf("%-10s %s active (global limit: %d)\n", "Sessions", countStr, globalLimit)
 	} else {
-		app.Printf("%-10s N/A (global limit: %d)\n", "Sessions", globalLimit)
+		app.Printf("%-10s %s (global limit: %d)\n", "Sessions", app.Dim("N/A"), globalLimit)
 	}
 
 	if hasSessionInfo && len(sessionsData.Sessions) > 0 {
@@ -83,11 +87,16 @@ func runStatus(app *App, args []string) error {
 		for _, s := range sessionsData.Sessions {
 			dur := time.Since(s.StartedAt).Truncate(time.Second)
 			statusStr := string(s.Status)
-			if s.Status == model.SessionRunning {
+			switch s.Status {
+			case model.SessionRunning:
 				statusStr = app.Green("running")
+			case model.SessionKilled:
+				statusStr = app.Red("killed")
+			case model.SessionFailed:
+				statusStr = app.Red("failed")
 			}
 			app.Printf("  %-20s #%-5d %-10s %-10s %s\n",
-				s.RepoName, s.PRNumber, s.Provider, statusStr, formatDuration(dur))
+				s.RepoName, s.PRNumber, app.Dim(s.Provider), statusStr, formatDuration(dur))
 		}
 	}
 

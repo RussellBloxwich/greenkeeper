@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/russellhaering/greenkeeper/internal/github"
@@ -88,7 +89,7 @@ func runList(app *App, args []string) error {
 				Title:      e.Title,
 				Branch:     e.Branch,
 				BaseBranch: e.BaseBranch,
-				Session:    sessionStatusStr(sessionMap, e.RepoName, e.PRNumber),
+				Session:    sessionStatusStrPlain(sessionMap, e.RepoName, e.PRNumber),
 			}
 			if health != nil {
 				le.CIStatus = formatCIStatusPlain(health)
@@ -105,15 +106,22 @@ func runList(app *App, args []string) error {
 		return enc.Encode(jsonEntries)
 	}
 
-	for repoName, des := range grouped {
+	repoNames := make([]string, 0, len(grouped))
+	for name := range grouped {
+		repoNames = append(repoNames, name)
+	}
+	sort.Strings(repoNames)
+
+	for _, repoName := range repoNames {
+		des := grouped[repoName]
 		app.Printf("%s\n", app.Bold(repoName))
-		app.Printf("  %-6s %-24s %-16s %s\n", "PR", "Branch", "CI", "Session")
+		app.Printf("  %-6s %-24s %-16s %s\n", "PR", "BRANCH", "CI", "SESSION")
 		for _, de := range des {
-			ciStr := app.Dim("- unknown")
+			ciStr := app.InactiveIcon() + " unknown"
 			if de.health != nil {
 				ciStr = formatCIStatus(app, de.health)
 			}
-			sessStr := sessionStatusStr(sessionMap, de.entry.RepoName, de.entry.PRNumber)
+			sessStr := sessionStatusStr(app, sessionMap, de.entry.RepoName, de.entry.PRNumber)
 			app.Printf("  #%-5d %-24s %-16s %s\n",
 				de.entry.PRNumber,
 				truncate(de.entry.Branch, 24),
@@ -127,36 +135,36 @@ func runList(app *App, args []string) error {
 	return nil
 }
 
-func sessionStatusStr(sessionMap map[string]*process.SessionSnapshot, repoName string, prNumber int) string {
+func sessionStatusStr(app *App, sessionMap map[string]*process.SessionSnapshot, repoName string, prNumber int) string {
 	key := fmt.Sprintf("%s#%d", repoName, prNumber)
 	if s, ok := sessionMap[key]; ok {
 		dur := time.Since(s.StartedAt).Truncate(time.Second)
 		switch s.Status {
 		case model.SessionRunning:
-			return fmt.Sprintf("running (%s)", formatDurationShort(dur))
+			return app.Green(fmt.Sprintf("running (%s)", formatDurationShort(dur)))
 		case model.SessionKilled:
-			return "killed"
+			return app.Red("killed")
 		default:
-			return string(s.Status)
+			return app.Dim(string(s.Status))
 		}
 	}
-	return "idle"
+	return app.Dim("idle")
 }
 
 func formatCIStatus(app *App, h *model.PRHealthSnapshot) string {
 	if h.Mergeable == model.Conflicting {
-		return app.Red("⚡ conflict")
+		return app.ActiveIcon() + " conflict"
 	}
 	if h.CIFailures > 0 {
-		return app.Red(fmt.Sprintf("✗ %d failing", h.CIFailures))
+		return app.FailIcon() + fmt.Sprintf(" %d failing", h.CIFailures)
 	}
 	if h.CIPending > 0 {
-		return app.Yellow(fmt.Sprintf("● %d pending", h.CIPending))
+		return app.PendingIcon() + fmt.Sprintf(" %d pending", h.CIPending)
 	}
 	if h.CITotal > 0 {
-		return app.Green("✓ clean")
+		return app.SuccessIcon() + " clean"
 	}
-	return app.Dim("- no checks")
+	return app.InactiveIcon() + " no checks"
 }
 
 func formatCIStatusPlain(h *model.PRHealthSnapshot) string {
@@ -173,4 +181,20 @@ func formatCIStatusPlain(h *model.PRHealthSnapshot) string {
 		return "clean"
 	}
 	return "no checks"
+}
+
+func sessionStatusStrPlain(sessionMap map[string]*process.SessionSnapshot, repoName string, prNumber int) string {
+	key := fmt.Sprintf("%s#%d", repoName, prNumber)
+	if s, ok := sessionMap[key]; ok {
+		dur := time.Since(s.StartedAt).Truncate(time.Second)
+		switch s.Status {
+		case model.SessionRunning:
+			return fmt.Sprintf("running (%s)", formatDurationShort(dur))
+		case model.SessionKilled:
+			return "killed"
+		default:
+			return string(s.Status)
+		}
+	}
+	return "idle"
 }
