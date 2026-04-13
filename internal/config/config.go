@@ -122,6 +122,7 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("loading config from %s: %w", path, err)
 	}
 	applyEnvOverrides(cfg)
+	backfillProviderNames(cfg)
 	return cfg, nil
 }
 
@@ -215,6 +216,17 @@ func applyEnvOverrides(cfg *Config) {
 	if v := os.Getenv("GREENKEEPER_MAX_CONCURRENT"); v != "" {
 		if n, err := strconv.Atoi(v); err == nil {
 			cfg.Daemon.MaxConcurrent = n
+		}
+	}
+}
+
+// backfillProviderNames ensures each ProviderConfig.Name is set to the map
+// key when the user omits it from the TOML file.
+func backfillProviderNames(cfg *Config) {
+	for key, pc := range cfg.Providers {
+		if pc.Name == "" {
+			pc.Name = key
+			cfg.Providers[key] = pc
 		}
 	}
 }
