@@ -280,6 +280,7 @@ func (c *ghClient) GetReviewThreads(owner, repo string, number int) ([]model.Rev
     pullRequest(number: $pr) {
       reviewThreads(first: 100) {
         nodes {
+          id
           isResolved
           comments(first: 5) {
             nodes {
@@ -295,12 +296,12 @@ func (c *ghClient) GetReviewThreads(owner, repo string, number int) ([]model.Rev
   }
 }`
 
-	variables := fmt.Sprintf(`{"owner":%q,"repo":%q,"pr":%d}`, owner, repo, number)
-
 	args := []string{
 		"api", "graphql",
 		"-f", "query=" + query,
-		"--raw-field", "variables=" + variables,
+		"-f", fmt.Sprintf("owner=%s", owner),
+		"-f", fmt.Sprintf("repo=%s", repo),
+		"-F", fmt.Sprintf("pr=%d", number),
 	}
 
 	out, err := c.run("gh", args...)
@@ -313,9 +314,10 @@ func (c *ghClient) GetReviewThreads(owner, repo string, number int) ([]model.Rev
 			Repository struct {
 				PullRequest struct {
 					ReviewThreads struct {
-						Nodes []struct {
-							IsResolved bool `json:"isResolved"`
-							Comments   struct {
+					Nodes []struct {
+						ID         string `json:"id"`
+						IsResolved bool   `json:"isResolved"`
+						Comments   struct {
 								Nodes []struct {
 									Author struct {
 										Login string `json:"login"`
@@ -350,6 +352,7 @@ func (c *ghClient) GetReviewThreads(owner, repo string, number int) ([]model.Rev
 	var threads []model.ReviewThread
 	for _, node := range resp.Data.Repository.PullRequest.ReviewThreads.Nodes {
 		t := model.ReviewThread{
+			ID:         node.ID,
 			IsResolved: node.IsResolved,
 		}
 

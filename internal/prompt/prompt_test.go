@@ -104,9 +104,10 @@ func TestBuild_IncludesReviewComments(t *testing.T) {
 	p := baseParams()
 	p.Reviews = []model.ReviewThread{
 		{
+			IsBot: true,
 			Comments: []model.ReviewComment{
 				{
-					Author: "reviewer1",
+					Author: "cursor[bot]",
 					Body:   "This variable is unused",
 					Path:   "src/main.go",
 					Line:   15,
@@ -114,6 +115,8 @@ func TestBuild_IncludesReviewComments(t *testing.T) {
 			},
 		},
 		{
+			IsBot: false,
+			ID:    "PRRT_abc123",
 			Comments: []model.ReviewComment{
 				{
 					Author: "reviewer2",
@@ -126,14 +129,18 @@ func TestBuild_IncludesReviewComments(t *testing.T) {
 	}
 
 	result := Build(p)
-	if !strings.Contains(result, "## Review Comments") {
-		t.Error("expected review comments heading")
+
+	if !strings.Contains(result, "## Bot Review Comments") {
+		t.Error("expected bot review comments heading")
 	}
-	if !strings.Contains(result, "reviewer1") {
-		t.Error("expected reviewer1 author")
+	if !strings.Contains(result, "Fix all of the following") {
+		t.Error("expected bot fix-all instruction")
+	}
+	if !strings.Contains(result, "cursor[bot]") {
+		t.Error("expected bot author")
 	}
 	if !strings.Contains(result, "This variable is unused") {
-		t.Error("expected comment body")
+		t.Error("expected bot comment body")
 	}
 	if !strings.Contains(result, "`src/main.go`") {
 		t.Error("expected file path")
@@ -141,8 +148,65 @@ func TestBuild_IncludesReviewComments(t *testing.T) {
 	if !strings.Contains(result, "(line 15)") {
 		t.Error("expected line number")
 	}
+
+	if !strings.Contains(result, "## Human Review Comments") {
+		t.Error("expected human review comments heading")
+	}
+	if !strings.Contains(result, "Triage each") {
+		t.Error("expected human triage instruction")
+	}
+	if !strings.Contains(result, "reviewer2") {
+		t.Error("expected human reviewer author")
+	}
 	if !strings.Contains(result, "Missing error handling") {
-		t.Error("expected second comment body")
+		t.Error("expected human comment body")
+	}
+	if !strings.Contains(result, "PRRT_abc123") {
+		t.Error("expected thread ID in human review section")
+	}
+}
+
+func TestBuild_BotOnlyReviews(t *testing.T) {
+	p := baseParams()
+	p.Reviews = []model.ReviewThread{
+		{
+			IsBot: true,
+			Comments: []model.ReviewComment{
+				{Author: "bot[bot]", Body: "lint issue", Path: "a.go", Line: 1},
+			},
+		},
+	}
+
+	result := Build(p)
+	if !strings.Contains(result, "## Bot Review Comments") {
+		t.Error("expected bot review comments heading")
+	}
+	if strings.Contains(result, "## Human Review Comments") {
+		t.Error("expected no human section when only bot threads")
+	}
+}
+
+func TestBuild_HumanOnlyReviews(t *testing.T) {
+	p := baseParams()
+	p.Reviews = []model.ReviewThread{
+		{
+			IsBot: false,
+			ID:    "PRRT_xyz",
+			Comments: []model.ReviewComment{
+				{Author: "alice", Body: "consider renaming this", Path: "b.go", Line: 5},
+			},
+		},
+	}
+
+	result := Build(p)
+	if strings.Contains(result, "## Bot Review Comments") {
+		t.Error("expected no bot section when only human threads")
+	}
+	if !strings.Contains(result, "## Human Review Comments") {
+		t.Error("expected human review comments heading")
+	}
+	if !strings.Contains(result, "PRRT_xyz") {
+		t.Error("expected thread ID for human thread")
 	}
 }
 

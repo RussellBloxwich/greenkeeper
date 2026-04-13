@@ -98,14 +98,16 @@ func (h *PRHealthSnapshot) IsFullyClean() bool {
 	return h.CIFailures == 0 &&
 		h.CIPending == 0 &&
 		h.Mergeable == Mergeable &&
-		h.BotCommentCount == 0
+		h.BotCommentCount == 0 &&
+		h.HumanCommentCount == 0
 }
 
 // NeedsFixing returns true when the PR has issues that need attention.
 func (h *PRHealthSnapshot) NeedsFixing() bool {
 	return h.CIFailures > 0 ||
 		h.Mergeable == Conflicting ||
-		h.BotCommentCount > 0
+		h.BotCommentCount > 0 ||
+		h.HumanCommentCount > 0
 }
 
 // ProviderConfig is the configuration for an AI provider backend.
@@ -136,6 +138,7 @@ func (n *NamingConfig) HasContent() bool {
 
 // ReviewThread represents a review thread on a PR.
 type ReviewThread struct {
+	ID         string          `json:"id"`
 	IsResolved bool            `json:"is_resolved"`
 	Comments   []ReviewComment `json:"comments"`
 	IsBot      bool            `json:"is_bot"`
