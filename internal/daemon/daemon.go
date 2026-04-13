@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -120,6 +122,68 @@ func New(cfg *config.Config, dataDir string) (*Daemon, error) {
 	}, nil
 }
 
+// resolveUserShellPath augments the current process PATH with entries from the
+// user's interactive shell. When the daemon is spawned from a non-interactive
+// context (e.g. an IDE), $HOME/.local/bin and similar directories may be
+// missing. Running the user's shell interactively sources .zshrc/.bashrc and
+// captures the full PATH.
+func resolveUserShellPath(logger *Logger) {
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		return
+	}
+
+	sentinel := "__GK_PATH__:"
+	cmd := exec.Command(shell, "-ic", fmt.Sprintf(`printf '%s%%s' "$PATH"`, sentinel))
+	devNull, err := os.Open(os.DevNull)
+	if err == nil {
+		cmd.Stdin = devNull
+		defer devNull.Close()
+	}
+	cmd.Stderr = nil
+	out, err := cmd.Output()
+	if err != nil {
+		if logger != nil {
+			logger.Warn("Failed to resolve user shell PATH", ErrField(err))
+		}
+		return
+	}
+
+	output := string(out)
+	idx := strings.LastIndex(output, sentinel)
+	if idx < 0 {
+		return
+	}
+	shellPath := strings.TrimSpace(output[idx+len(sentinel):])
+	if shellPath == "" {
+		return
+	}
+
+	currentPath := os.Getenv("PATH")
+	currentEntries := make(map[string]bool)
+	for _, entry := range strings.Split(currentPath, ":") {
+		currentEntries[entry] = true
+	}
+
+	var extras []string
+	for _, entry := range strings.Split(shellPath, ":") {
+		if entry != "" && !currentEntries[entry] {
+			extras = append(extras, entry)
+		}
+	}
+
+	if len(extras) > 0 {
+		merged := currentPath + ":" + strings.Join(extras, ":")
+		os.Setenv("PATH", merged)
+		if logger != nil {
+			logger.Info("Augmented PATH with user shell entries",
+				Field("added", strings.Join(extras, ":")),
+				EventField("path_resolved"),
+			)
+		}
+	}
+}
+
 // Run starts the daemon poll loop (blocking). Called by daemon-run.
 func (d *Daemon) Run(ctx context.Context) error {
 	pidPath := filepath.Join(d.dataDir, "daemon.pid")
@@ -128,6 +192,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	defer os.Remove(pidPath)
 	defer d.logger.Close()
+
+	resolveUserShellPath(d.logger)
 
 	d.logger.Info("Daemon starting",
 		Field("pid", os.Getpid()),

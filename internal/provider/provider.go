@@ -178,7 +178,11 @@ func redirectOutput(cmd *exec.Cmd, logPath string) error {
 
 // NewFromConfig creates a Provider from a ProviderConfig.
 func NewFromConfig(cfg model.ProviderConfig) Provider {
-	switch cfg.Name {
+	name := cfg.Name
+	if name == "" {
+		name = cfg.Command
+	}
+	switch name {
 	case "claude":
 		return &claudeProvider{cfg: cfg}
 	case "codex":
