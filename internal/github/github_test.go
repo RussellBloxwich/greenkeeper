@@ -268,6 +268,7 @@ func TestGetReviewThreads_BotAndHuman(t *testing.T) {
 					"reviewThreads": map[string]interface{}{
 						"nodes": []map[string]interface{}{
 							{
+								"id":         "PRRT_thread1",
 								"isResolved": false,
 								"comments": map[string]interface{}{
 									"nodes": []map[string]interface{}{
@@ -277,6 +278,7 @@ func TestGetReviewThreads_BotAndHuman(t *testing.T) {
 								},
 							},
 							{
+								"id":         "PRRT_thread2",
 								"isResolved": false,
 								"comments": map[string]interface{}{
 									"nodes": []map[string]interface{}{
@@ -310,6 +312,9 @@ func TestGetReviewThreads_BotAndHuman(t *testing.T) {
 	if !threads[0].IsBot {
 		t.Error("thread[0] should be bot")
 	}
+	if threads[0].ID != "PRRT_thread1" {
+		t.Errorf("thread[0].ID = %q, want %q", threads[0].ID, "PRRT_thread1")
+	}
 	if len(threads[0].Comments) != 2 {
 		t.Errorf("thread[0] has %d comments, want 2", len(threads[0].Comments))
 	}
@@ -319,6 +324,9 @@ func TestGetReviewThreads_BotAndHuman(t *testing.T) {
 
 	if threads[1].IsBot {
 		t.Error("thread[1] should not be bot")
+	}
+	if threads[1].ID != "PRRT_thread2" {
+		t.Errorf("thread[1].ID = %q, want %q", threads[1].ID, "PRRT_thread2")
 	}
 	if threads[1].Comments[0].Body != "nit: rename this" {
 		t.Errorf("thread[1].Comments[0].Body = %q", threads[1].Comments[0].Body)

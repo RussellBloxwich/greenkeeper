@@ -49,6 +49,14 @@ func TestPRHealthSnapshot_IsFullyClean(t *testing.T) {
 			},
 			want: false,
 		},
+		{
+			name: "human comments",
+			snapshot: PRHealthSnapshot{
+				Mergeable:         Mergeable,
+				HumanCommentCount: 1,
+			},
+			want: false,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -92,6 +100,14 @@ func TestPRHealthSnapshot_NeedsFixing(t *testing.T) {
 			snapshot: PRHealthSnapshot{
 				Mergeable:       Mergeable,
 				BotCommentCount: 1,
+			},
+			want: true,
+		},
+		{
+			name: "human comments need fixing",
+			snapshot: PRHealthSnapshot{
+				Mergeable:         Mergeable,
+				HumanCommentCount: 1,
 			},
 			want: true,
 		},

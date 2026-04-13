@@ -149,6 +149,12 @@ func runOneShotFix(app *App, cfg *config.Config, repo *model.Repository, entry m
 	}
 	instructions := prompt.ResolveInstructionsForProvider(repo.Path, resolved.AgentInstructions, instructionsFile, app.DataDir(), providerPaths)
 
+	gh := github.NewClient()
+	reviews, err := gh.GetReviewThreads(repo.Owner, repo.Repo, entry.PRNumber)
+	if err != nil {
+		app.Errorf("%s Failed to fetch review threads, continuing without: %v\n", app.PendingIcon(), err)
+	}
+
 	promptText := prompt.Build(prompt.BuildParams{
 		RepoName:            repo.Name,
 		RepoOwner:           repo.Owner,
@@ -158,6 +164,7 @@ func runOneShotFix(app *App, cfg *config.Config, repo *model.Repository, entry m
 		HeadBranch:          entry.Branch,
 		BaseBranch:          entry.BaseBranch,
 		Naming:              &resolved.Naming,
+		Reviews:             reviews,
 		WorktreePath:        wtPath,
 		InstructionsContent: instructions,
 	})

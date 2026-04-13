@@ -23,8 +23,18 @@ const DefaultPrompt = `You are an autonomous code-fixing agent. Your job is to g
    Review the failing logs, identify the root cause, and apply fixes.
    Commit and push your changes.
 
-3. **Review comments**: Address all unresolved review comments.
+3. **Bot review comments**: Fix all unresolved bot review comments.
    Read each comment carefully, apply the requested changes, and commit.
+
+4. **Human review comments**: Triage each unresolved human review comment.
+   For each comment, evaluate whether it is:
+   - A genuine bug or correctness issue -- fix it.
+   - A trivial improvement that is clearly correct -- fix it.
+   - A style nit, subjective preference, or false positive -- resolve the thread
+     with a brief one-line reply explaining why you are skipping it.
+
+   To resolve a thread you decide not to fix, use:
+   gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "<THREAD_ID>"}) { thread { isResolved } } }'
 
 ## Tools
 
@@ -101,24 +111,29 @@ func Build(params BuildParams) string {
 		b.WriteString("\n")
 	}
 
-	// 5. Review comment context
+	// 5. Review comment context -- split by bot vs human
 	if len(params.Reviews) > 0 {
-		b.WriteString("## Review Comments\n\n")
-		b.WriteString("The following unresolved review threads need to be addressed:\n\n")
-		for i, thread := range params.Reviews {
-			fmt.Fprintf(&b, "### Thread %d\n\n", i+1)
-			for _, comment := range thread.Comments {
-				if comment.Path != "" {
-					fmt.Fprintf(&b, "**%s** on `%s`", comment.Author, comment.Path)
-					if comment.Line > 0 {
-						fmt.Fprintf(&b, " (line %d)", comment.Line)
-					}
-					b.WriteString(":\n")
-				} else {
-					fmt.Fprintf(&b, "**%s**:\n", comment.Author)
-				}
-				fmt.Fprintf(&b, "> %s\n\n", comment.Body)
+		var botThreads, humanThreads []model.ReviewThread
+		for _, t := range params.Reviews {
+			if t.IsBot {
+				botThreads = append(botThreads, t)
+			} else {
+				humanThreads = append(humanThreads, t)
 			}
+		}
+
+		if len(botThreads) > 0 {
+			b.WriteString("## Bot Review Comments\n\n")
+			b.WriteString("Fix all of the following unresolved bot review threads:\n\n")
+			writeThreads(&b, botThreads, false)
+		}
+
+		if len(humanThreads) > 0 {
+			b.WriteString("## Human Review Comments\n\n")
+			b.WriteString("Triage each of the following unresolved human review threads.\n")
+			b.WriteString("Fix genuine bugs and clearly correct improvements. ")
+			b.WriteString("For style nits, subjective preferences, or false positives, resolve the thread with a brief reply explaining why.\n\n")
+			writeThreads(&b, humanThreads, true)
 		}
 	}
 
@@ -130,6 +145,28 @@ func Build(params BuildParams) string {
 	fmt.Fprintf(&b, "- **Worktree**: %s\n", params.WorktreePath)
 
 	return b.String()
+}
+
+func writeThreads(b *strings.Builder, threads []model.ReviewThread, includeID bool) {
+	for i, thread := range threads {
+		fmt.Fprintf(b, "### Thread %d", i+1)
+		if includeID && thread.ID != "" {
+			fmt.Fprintf(b, " (thread ID: `%s`)", thread.ID)
+		}
+		b.WriteString("\n\n")
+		for _, comment := range thread.Comments {
+			if comment.Path != "" {
+				fmt.Fprintf(b, "**%s** on `%s`", comment.Author, comment.Path)
+				if comment.Line > 0 {
+					fmt.Fprintf(b, " (line %d)", comment.Line)
+				}
+				b.WriteString(":\n")
+			} else {
+				fmt.Fprintf(b, "**%s**:\n", comment.Author)
+			}
+			fmt.Fprintf(b, "> %s\n\n", comment.Body)
+		}
+	}
 }
 
 // ResolveInstructionsForProvider finds the instructions file content with
