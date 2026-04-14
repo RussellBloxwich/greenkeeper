@@ -88,6 +88,8 @@ greenkeeper/
 4. **Update docs** if you change CLI commands, configuration, or user-facing behavior. Update `SPEC.md` for behavioral changes.
 5. **Open a PR** with a clear description of what and why.
 
+See [RELEASING.md](RELEASING.md) for tagging releases and the Homebrew tap.
+
 ### PR Checklist
 
 - [ ] `go test ./...` passes

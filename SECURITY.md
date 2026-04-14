@@ -2,7 +2,7 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability, please report it responsibly by opening a [GitHub security advisory](https://github.com/russellhaering/greenkeeper/security/advisories/new) rather than a public issue.
+If you discover a security vulnerability, please report it responsibly by opening a [GitHub security advisory](https://github.com/RussellBloxwich/greenkeeper/security/advisories/new) rather than a public issue.
 
 Include:
 
