@@ -41,11 +41,11 @@ changelog:
 
 brews:
   - repository:
-      owner: russellhaering
+      owner: RussellBloxwich
       name: homebrew-tap
       token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
     directory: Formula
-    homepage: https://github.com/russellhaering/greenkeeper
+    homepage: https://github.com/RussellBloxwich/greenkeeper
     description: Background daemon that dispatches AI agents to fix your GitHub PRs
     license: MIT
     install: |

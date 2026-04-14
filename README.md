@@ -29,7 +29,7 @@ Each fix runs in an isolated [git worktree](https://git-scm.com/docs/git-worktre
 
 ```bash
 # Homebrew (macOS / Linux)
-brew install russellhaering/tap/greenkeeper
+brew install RussellBloxwich/tap/greenkeeper
 
 # Or build from source
 go install github.com/russellhaering/greenkeeper/cmd/greenkeeper@latest
@@ -191,6 +191,7 @@ If your AI provider adds `Co-authored-by` trailers and you'd prefer it didn't:
 
 - [**SPEC.md**](SPEC.md) -- Exhaustive specification of all behavior, domain model, and configuration
 - [**CONTRIBUTING.md**](CONTRIBUTING.md) -- Development setup and contribution guidelines
+- [**RELEASING.md**](RELEASING.md) -- Version tags, Homebrew tap, and CI release flow
 - [**SECURITY.md**](SECURITY.md) -- Vulnerability reporting
 - [**CHANGELOG.md**](CHANGELOG.md) -- Release history
 - [**LICENSE**](LICENSE) -- MIT
