@@ -23,14 +23,14 @@ Open a [feature request](../../issues/new?template=feature_request.md) describin
 
 ### Prerequisites
 
-- [Go](https://go.dev/) 1.21+
+- [Go](https://go.dev/) 1.26+
 - [GitHub CLI](https://cli.github.com/) (`gh`) -- authenticated
 - At least one AI provider CLI (e.g. `claude`, `codex`)
 
 ### Getting Started
 
 ```bash
-git clone https://github.com/RussellBloxwich/greenkeeper.git
+git clone https://github.com/russellhaering/greenkeeper.git
 cd greenkeeper
 go build -o greenkeeper ./cmd/greenkeeper
 ```
@@ -38,13 +38,23 @@ go build -o greenkeeper ./cmd/greenkeeper
 ### Running Tests
 
 ```bash
+make test
+# or directly
 go test ./...
 ```
 
 ### Building
 
 ```bash
+make build
+# or directly
 go build -o greenkeeper ./cmd/greenkeeper
+```
+
+### Full Check (vet + lint + test)
+
+```bash
+make check
 ```
 
 ## Project Structure

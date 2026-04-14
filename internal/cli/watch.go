@@ -22,7 +22,7 @@ func runWatch(app *App, args []string) error {
 	repoFlag, args := extractFlag(args, "--repo")
 
 	if len(args) == 0 {
-		return fmt.Errorf("usage: greenkeeper watch <pr_number> [--repo <owner/repo>]")
+		return fmt.Errorf("usage: greenkeeper watch <pr_number> [--repo <name>]")
 	}
 
 	prNumber, err := strconv.Atoi(args[0])
@@ -61,7 +61,10 @@ func runWatch(app *App, args []string) error {
 	}
 
 	// Check if a fix session is already running for this PR (SPEC 6.2.2 step 6)
-	sessData, _ := process.ReadSessionsFile(process.SessionsFilePath(app.DataDir()))
+	sessData, sessErr := process.ReadSessionsFile(process.SessionsFilePath(app.DataDir()))
+	if sessErr != nil && !os.IsNotExist(sessErr) {
+		app.Errorf("Warning: could not read sessions file: %v\n", sessErr)
+	}
 	if sessData != nil {
 		for _, s := range sessData.Sessions {
 			if s.RepoName == repo.Name && s.PRNumber == prNumber && s.Status == model.SessionRunning {

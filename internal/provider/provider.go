@@ -30,7 +30,9 @@ type cmdBuilder interface {
 }
 
 type osProcessHandle struct {
-	cmd *exec.Cmd
+	cmd        *exec.Cmd
+	logFile    *os.File
+	promptFile string
 }
 
 func (h *osProcessHandle) PID() int {
@@ -42,6 +44,14 @@ func (h *osProcessHandle) PID() int {
 
 func (h *osProcessHandle) Wait() (int, error) {
 	err := h.cmd.Wait()
+	if h.logFile != nil {
+		h.logFile.Close()
+		h.logFile = nil
+	}
+	if h.promptFile != "" {
+		os.Remove(h.promptFile)
+		h.promptFile = ""
+	}
 	if err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			return exitErr.ExitCode(), nil
@@ -76,13 +86,17 @@ func (p *claudeProvider) buildCmd(params model.LaunchParams) *exec.Cmd {
 
 func (p *claudeProvider) Launch(params model.LaunchParams) (ProcessHandle, error) {
 	cmd := p.buildCmd(params)
-	if err := redirectOutput(cmd, params.LogPath); err != nil {
+	logFile, err := redirectOutput(cmd, params.LogPath)
+	if err != nil {
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
+		if logFile != nil {
+			logFile.Close()
+		}
 		return nil, fmt.Errorf("start claude: %w", err)
 	}
-	return &osProcessHandle{cmd: cmd}, nil
+	return &osProcessHandle{cmd: cmd, logFile: logFile}, nil
 }
 
 // --- Codex CLI provider ---
@@ -103,13 +117,17 @@ func (p *codexProvider) buildCmd(params model.LaunchParams) *exec.Cmd {
 
 func (p *codexProvider) Launch(params model.LaunchParams) (ProcessHandle, error) {
 	cmd := p.buildCmd(params)
-	if err := redirectOutput(cmd, params.LogPath); err != nil {
+	logFile, err := redirectOutput(cmd, params.LogPath)
+	if err != nil {
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
+		if logFile != nil {
+			logFile.Close()
+		}
 		return nil, fmt.Errorf("start codex: %w", err)
 	}
-	return &osProcessHandle{cmd: cmd}, nil
+	return &osProcessHandle{cmd: cmd, logFile: logFile}, nil
 }
 
 // --- Generic Shell provider ---
@@ -125,19 +143,33 @@ func (p *genericProvider) buildCmd(params model.LaunchParams) *exec.Cmd {
 	shellCmd := p.cfg.Command + " " + expanded
 	cmd := exec.Command("sh", "-c", shellCmd)
 	cmd.Dir = params.WorktreePath
-	cmd.Env = buildEnv(params)
+	env := buildEnv(params)
+	env = append(env, "GREENKEEPER_PROMPT="+params.Prompt)
+	cmd.Env = env
 	return cmd
 }
 
 func (p *genericProvider) Launch(params model.LaunchParams) (ProcessHandle, error) {
+	promptFile, err := writePromptFile(params.Prompt)
+	if err != nil {
+		return nil, fmt.Errorf("writing prompt file: %w", err)
+	}
+	params.PromptFile = promptFile
+
 	cmd := p.buildCmd(params)
-	if err := redirectOutput(cmd, params.LogPath); err != nil {
+	logFile, err := redirectOutput(cmd, params.LogPath)
+	if err != nil {
+		os.Remove(promptFile)
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
+		if logFile != nil {
+			logFile.Close()
+		}
+		os.Remove(promptFile)
 		return nil, fmt.Errorf("start generic provider: %w", err)
 	}
-	return &osProcessHandle{cmd: cmd}, nil
+	return &osProcessHandle{cmd: cmd, logFile: logFile, promptFile: promptFile}, nil
 }
 
 // --- Helpers ---
@@ -145,6 +177,7 @@ func (p *genericProvider) Launch(params model.LaunchParams) (ProcessHandle, erro
 func expandTemplate(tmpl string, params model.LaunchParams, instructionsFile string) string {
 	r := strings.NewReplacer(
 		"{{prompt}}", params.Prompt,
+		"{{prompt_file}}", params.PromptFile,
 		"{{worktree}}", params.WorktreePath,
 		"{{pr_number}}", strconv.Itoa(params.PRNumber),
 		"{{instructions_file}}", instructionsFile,
@@ -163,17 +196,31 @@ func buildEnv(params model.LaunchParams) []string {
 	return env
 }
 
-func redirectOutput(cmd *exec.Cmd, logPath string) error {
+func writePromptFile(prompt string) (string, error) {
+	f, err := os.CreateTemp("", "greenkeeper-prompt-*.txt")
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.WriteString(prompt); err != nil {
+		f.Close()
+		os.Remove(f.Name())
+		return "", err
+	}
+	f.Close()
+	return f.Name(), nil
+}
+
+func redirectOutput(cmd *exec.Cmd, logPath string) (*os.File, error) {
 	if logPath == "" {
-		return nil
+		return nil, nil
 	}
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err != nil {
-		return fmt.Errorf("open log file: %w", err)
+		return nil, fmt.Errorf("open log file: %w", err)
 	}
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
-	return nil
+	return logFile, nil
 }
 
 // NewFromConfig creates a Provider from a ProviderConfig.

@@ -217,7 +217,9 @@ func TestResolveProvider_DefaultFallback(t *testing.T) {
 }
 
 func TestResolveProvider_NoProviderAvailable(t *testing.T) {
-	// Empty providers map and no known CLI on PATH
+	if len(DetectAvailable()) > 0 {
+		t.Skip("skipping: a known provider CLI is available on PATH")
+	}
 	_, err := ResolveProvider(map[string]model.ProviderConfig{}, "nonexistent", "also-nonexistent")
 	if err == nil {
 		t.Fatal("expected error when no provider available")

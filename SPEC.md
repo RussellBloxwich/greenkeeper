@@ -271,11 +271,13 @@ A PR is considered **fully clean** when all of:
 - `ci_pending == 0`
 - `mergeable == mergeable`
 - `bot_comment_count == 0`
+- `human_comment_count == 0`
 
 A PR **needs fixing** when any of:
 - `ci_failures > 0`
 - `mergeable == conflicting`
 - `bot_comment_count > 0`
+- `human_comment_count > 0`
 
 #### 4.1.5 Provider Config
 
@@ -407,6 +409,15 @@ For any setting, the resolution order is:
 2. Top-level global config defaults (e.g., `[naming]`, `[default]`).
 3. Built-in defaults (lowest priority).
 
+### 5.4 Provider Name Backfill
+
+When loading config, any `[providers.<key>]` entry with an empty `name` field is automatically
+backfilled with the TOML map key. For example, `[providers.claude]` without an explicit `name`
+gets `name = "claude"`.
+
+When selecting a provider at runtime, if `name` is still empty after backfill, the provider's
+`command` field is used as a fallback identifier to match against built-in adapters.
+
 ### 5.5 Environment Variable Overrides
 
 | Variable | Overrides | Description |
@@ -485,7 +496,8 @@ Add a PR to the watchlist and start fixing.
 
 Flags:
 
-- `--repo <name>` -- specify which registered repo. If omitted, auto-detect from cwd.
+- `--repo <name>` -- specify which registered repo (the config key under `[repos.*]`, not an
+  `owner/repo` string). If omitted, auto-detect from cwd.
 
 Behavior:
 
@@ -915,11 +927,15 @@ Daemonization steps:
 1. Load and validate config.
 2. Ensure data directories exist.
 3. Write PID file.
-4. Resolve the authenticated GitHub user (`gh api user --jq '.login'`).
-5. Log startup: PID, poll interval, max concurrent, registered repos count.
-6. Install signal handlers (SIGTERM, SIGINT) for graceful shutdown.
-7. Run initial cleanup (remove stale PID files, check for dead sessions).
-8. Enter the poll loop.
+4. Resolve the user's full interactive shell PATH by running `$SHELL -ic` with a sentinel marker
+   and parsing the output. This augments the daemon's `$PATH` with entries from the user's
+   `.zshrc`/`.bashrc`, ensuring provider CLIs (e.g. `claude` in `~/.local/bin`) are found even
+   when the daemon is started from a non-interactive context such as an IDE.
+5. Resolve the authenticated GitHub user (`gh api user --jq '.login'`).
+6. Log startup: PID, poll interval, max concurrent, registered repos count.
+7. Install signal handlers (SIGTERM, SIGINT) for graceful shutdown.
+8. Run initial cleanup (remove stale PID files, check for dead sessions).
+9. Enter the poll loop.
 
 ### 9.3 Poll Loop
 
@@ -1056,8 +1072,8 @@ the same.
 
 ### 11.1 Agent Goal
 
-Get the PR into a state where: CI is green, the branch is mergeable (no conflicts), and all
-unresolved review bot comments are addressed.
+Get the PR into a state where: CI is green, the branch is mergeable (no conflicts), all
+unresolved review bot comments are addressed, and all human review comments are resolved.
 
 ### 11.2 Three-Step Loop
 
@@ -1082,12 +1098,17 @@ The agent executes an iterative loop with three steps in strict order:
 - Query unresolved review threads from configured bot usernames.
 - For each: read the comment, read the referenced code, determine if valid.
 - Fix valid bugs. Skip false positives.
-- If human review comments exist, evaluate and address if clearly actionable.
+- After bot comments are handled, triage unresolved human review comments:
+  - **Genuine bugs or correctness issues**: fix them.
+  - **Trivial improvements that are clearly correct**: fix them.
+  - **Style nits, subjective preferences, or false positives**: resolve the thread with a brief
+    one-line reply explaining why the change is being skipped, using `gh api graphql` to call the
+    `resolveReviewThread` mutation.
 - After fixes: commit, push, return to step 1.
 
 ### 11.3 Exit Conditions
 
-- PR is fully clean.
+- PR is fully clean (CI green, mergeable, no unresolved bot or human review comments).
 - Iteration limit reached (configurable, default ~270 iterations / ~9 hours).
 - Fix would require excessively large or risky changes.
 
@@ -1544,38 +1565,42 @@ greenkeeper init --yes --provider claude
 
 Minimum viable product. Single provider, basic daemon.
 
-- [ ] CLI skeleton with command routing and global flags.
-- [ ] `greenkeeper init` with provider detection and config writing.
-- [ ] `greenkeeper repo add` / `repo remove` / `repo list`.
-- [ ] Config layer: global TOML parsing with defaults.
-- [ ] Watch store: JSON file with atomic writes and file locking.
-- [ ] `greenkeeper watch` / `unwatch` / `list`.
-- [ ] Worktree manager: create, sync, teardown.
-- [ ] Claude Code provider adapter.
-- [ ] Prompt builder with instructions file resolution and built-in fallback.
-- [ ] Process manager: launch, track, liveness check, kill.
-- [ ] `greenkeeper daemon start` / `stop` / `status` with native daemonization.
-- [ ] Daemon poll loop: cleanup, watchlist processing, auto-watch.
-- [ ] `greenkeeper logs` with `--follow`.
-- [ ] `greenkeeper status` with session overview.
-- [ ] `greenkeeper clean`.
-- [ ] Structured JSON daemon log.
-- [ ] GitHub integration via `gh` CLI.
-- [ ] Signal handling and graceful shutdown.
-- [ ] `greenkeeper version`.
+- [x] CLI skeleton with command routing and global flags.
+- [x] `greenkeeper init` with provider detection and config writing.
+- [x] `greenkeeper repo add` / `repo remove` / `repo list`.
+- [x] Config layer: global TOML parsing with defaults.
+- [x] Watch store: JSON file with atomic writes and file locking.
+- [x] `greenkeeper watch` / `unwatch` / `list`.
+- [x] Worktree manager: create, sync, teardown.
+- [x] Claude Code provider adapter.
+- [x] Prompt builder with instructions file resolution and built-in fallback.
+- [x] Process manager: launch, track, liveness check, kill.
+- [x] `greenkeeper daemon start` / `stop` / `status` with native daemonization.
+- [x] Daemon poll loop: cleanup, watchlist processing, auto-watch.
+- [x] `greenkeeper logs` with `--follow`.
+- [x] `greenkeeper status` with session overview.
+- [x] `greenkeeper clean`.
+- [x] Structured JSON daemon log with rotation.
+- [x] GitHub integration via `gh` CLI.
+- [x] Signal handling and graceful shutdown.
+- [x] `greenkeeper version`.
+- [x] PID file lifecycle.
+- [x] sessions.json persistence.
 
 ### 19.2 Phase 2: Multi-Provider and Polish
 
-- [ ] Codex CLI provider adapter.
-- [ ] Generic shell provider adapter.
-- [ ] Per-repo configuration via `[repos.X]` sections.
+- [x] Codex CLI provider adapter.
+- [x] Generic shell provider adapter.
+- [x] Per-repo configuration via `[repos.X]` sections.
 - [ ] Per-repo concurrency limits.
 - [ ] Naming convention config and prompt injection.
 - [ ] `greenkeeper config show` / `config edit` / `config set`.
 - [ ] `--json` output on all applicable commands.
-- [ ] Log rotation.
-- [ ] Human review comment context in prompts.
+- [x] Log rotation.
+- [x] Human review comment triage in prompts.
 - [ ] `--dry-run` on `clean`.
+- [x] Multi-repo registry.
+- [x] Auto-watch discovery.
 
 ### 19.3 Phase 3: Distribution
 
@@ -1583,6 +1608,7 @@ Minimum viable product. Single provider, basic daemon.
 - [ ] Goreleaser config for cross-platform builds.
 - [ ] Man page generation.
 - [ ] Shell completions (bash, zsh, fish).
+- [x] CI/CD workflows (GitHub Actions).
 
 ### 19.4 Future Extensions (Not Required)
 

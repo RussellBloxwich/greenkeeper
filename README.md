@@ -3,7 +3,7 @@
 **Your PRs, quietly maintained.** A background daemon that watches your GitHub pull requests and dispatches AI agents to fix CI failures, rebase merge conflicts, and resolve review comments -- so you can focus on the work that matters.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/Go-1.21+-00ADD8.svg)](https://go.dev/)
+[![Go](https://img.shields.io/badge/Go-1.26+-00ADD8.svg)](https://go.dev/)
 [![Platform: macOS | Linux](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux-lightgrey.svg)]()
 
 ---
@@ -28,11 +28,14 @@ Each fix runs in an isolated [git worktree](https://git-scm.com/docs/git-worktre
 ## Install
 
 ```bash
-# Build from source
+# Homebrew (macOS / Linux)
+brew install russellhaering/tap/greenkeeper
+
+# Or build from source
 go install github.com/russellhaering/greenkeeper/cmd/greenkeeper@latest
 
 # Or clone and build
-git clone https://github.com/RussellBloxwich/greenkeeper.git
+git clone https://github.com/russellhaering/greenkeeper.git
 cd greenkeeper
 go build -o greenkeeper ./cmd/greenkeeper
 ```
@@ -41,7 +44,7 @@ go build -o greenkeeper ./cmd/greenkeeper
 
 | Tool | Required | Purpose |
 |------|----------|---------|
-| [Go](https://go.dev/) 1.21+ | Build only | Compiling from source |
+| [Go](https://go.dev/) 1.26+ | Build only | Compiling from source |
 | [GitHub CLI](https://cli.github.com/) (`gh`) | Yes | PR metadata, CI status, GraphQL queries |
 | At least one AI provider CLI | Yes | Agent backend (see [Providers](#providers)) |
 
@@ -66,14 +69,14 @@ greenkeeper list
 greenkeeper status
 ```
 
-That's it. The daemon polls every 30 seconds, picks up failing PRs, dispatches agents, and pushes fixes. You can close your terminal -- it runs natively in the background.
+That's it. The daemon polls every five minutes by default, picks up failing PRs, dispatches agents, and pushes fixes. You can close your terminal -- it runs natively in the background.
 
 ## How It Works
 
 ```
                     ┌──────────────────────────┐
                     │     Daemon Poll Loop      │
-                    │   (every 30s, background) │
+                    │  (every 5min, background) │
                     └────────────┬─────────────┘
                                  │
               ┌──────────────────┼──────────────────┐
@@ -107,14 +110,14 @@ Greenkeeper supports pluggable AI backends via a subprocess interface. Built-in 
 |----------|-----|-------|
 | **Claude Code** | `claude` | Default. Uses `-p` flag with assembled prompt |
 | **Codex** | `codex` | OpenAI's Codex CLI |
-| **Generic** | Any shell command | Template substitution for `{prompt}`, `{repo}`, `{worktree}` |
+| **Generic** | Any shell command | Template substitution for `{{prompt}}`, `{{repo_name}}`, `{{worktree}}` |
 
-Configure your provider during `greenkeeper init` or in `~/.local/share/greenkeeper/config.toml`:
+Configure your provider during `greenkeeper init` or in `~/.config/greenkeeper/config.toml`:
 
 ```toml
 [providers.claude]
 command = "claude"
-args = ["-p", "{prompt}", "--allowedTools", "Bash,Write,Read"]
+args_template = "-p {{prompt}} --allowedTools 'Bash,Read,Write,Edit'"
 
 [default]
 provider = "claude"
@@ -140,20 +143,20 @@ All commands support `--json` for machine-readable output and `--no-color` to su
 
 ## Configuration
 
-Global configuration lives in `~/.local/share/greenkeeper/config.toml`. Per-repo overrides are set via `[repos.<name>]` sections -- nothing is written to your repositories.
+Global configuration lives in `~/.config/greenkeeper/config.toml`. Per-repo overrides are set via `[repos.<name>]` sections -- nothing is written to your repositories.
 
 Key settings:
 
 ```toml
 [daemon]
-poll_interval = 30      # seconds between polls
-max_concurrent = 3      # global active session limit
-session_timeout = 540   # minutes before a session is killed
+poll_interval = 300        # seconds between polls (default 5 minutes)
+max_concurrent = 2         # global active session limit
+max_session_runtime = 32400  # seconds before a session is killed (default 9h)
+auto_watch = true          # discover your failing PRs automatically
 
 [default]
 provider = "claude"
-auto_watch = true       # discover your failing PRs automatically
-review_bot_usernames = ["cursor[bot]"]
+review_bot_usernames = ["cursor"]
 
 [naming]
 # Natural language prompts for how the agent names things
@@ -176,13 +179,20 @@ If your AI provider adds `Co-authored-by` trailers and you'd prefer it didn't:
 
 ```json
 // ~/.claude/settings.json (for Claude Code)
-{ "includeCoAuthoredBy": false }
+{
+  "attribution": {
+    "commit": "",
+    "pr": ""
+  }
+}
 ```
 
 ## Documentation
 
 - [**SPEC.md**](SPEC.md) -- Exhaustive specification of all behavior, domain model, and configuration
 - [**CONTRIBUTING.md**](CONTRIBUTING.md) -- Development setup and contribution guidelines
+- [**SECURITY.md**](SECURITY.md) -- Vulnerability reporting
+- [**CHANGELOG.md**](CHANGELOG.md) -- Release history
 - [**LICENSE**](LICENSE) -- MIT
 
 ## License
