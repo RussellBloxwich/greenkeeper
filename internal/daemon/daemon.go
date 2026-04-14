@@ -272,7 +272,15 @@ func (d *Daemon) cleanupFinished() {
 		key := model.WatchKey{RepoName: ts.Session.RepoName, PRNumber: ts.Session.PRNumber}
 
 		// Kill sessions for PRs no longer in the watchlist (unwatch coordination)
-		entry, _ := d.store.Get(key)
+		entry, err := d.store.Get(key)
+		if err != nil {
+			d.logger.Error("Failed to query watchlist for session",
+				RepoField(ts.Session.RepoName),
+				PRField(ts.Session.PRNumber),
+				ErrField(err),
+			)
+			continue
+		}
 		if entry == nil {
 			d.logger.Info("Session for unwatched PR, killing",
 				RepoField(ts.Session.RepoName),

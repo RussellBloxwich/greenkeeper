@@ -71,9 +71,12 @@ func (l *Logger) log(level, msg string, fields ...LogField) {
 	}
 	data, err := json.Marshal(entry)
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "greenkeeper: log marshal error: %v\n", err)
 		return
 	}
-	l.file.Write(data)
+	if _, err := l.file.Write(data); err != nil {
+		fmt.Fprintf(os.Stderr, "greenkeeper: log write error: %v\n", err)
+	}
 	l.file.Write([]byte("\n"))
 }
 

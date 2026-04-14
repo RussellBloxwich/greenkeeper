@@ -156,6 +156,7 @@ type ReviewComment struct {
 type LaunchParams struct {
 	WorktreePath string
 	Prompt       string
+	PromptFile   string
 	PRNumber     int
 	RepoName     string
 	Env          map[string]string

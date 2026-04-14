@@ -26,7 +26,10 @@ func runStatus(app *App, args []string) error {
 	repoCount := len(cfg.Repos)
 
 	ws := store.New(app.WatchStorePath())
-	entries, _ := ws.List()
+	entries, err := ws.List()
+	if err != nil {
+		app.Errorf("Warning: could not read watchlist: %v\n", err)
+	}
 	watchedCount := len(entries)
 
 	globalLimit := cfg.Daemon.MaxConcurrent

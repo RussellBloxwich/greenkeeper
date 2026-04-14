@@ -722,6 +722,38 @@ func TestCleanDryRunPrefix(t *testing.T) {
 	}
 }
 
+func TestPerCommandHelp(t *testing.T) {
+	tests := []struct {
+		cmd      string
+		wantText string
+	}{
+		{"watch", "watch"},
+		{"unwatch", "unwatch"},
+		{"list", "list"},
+		{"daemon", "daemon"},
+		{"logs", "logs"},
+		{"config", "config"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.cmd, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := Run([]string{tt.cmd, "--help"}, &stdout, &stderr)
+
+			if code != 0 {
+				t.Fatalf("exit code = %d, want 0; stderr: %s", code, stderr.String())
+			}
+
+			out := stdout.String()
+			if !strings.Contains(out, tt.wantText) {
+				t.Errorf("output missing %q:\n%s", tt.wantText, out)
+			}
+			if !strings.Contains(out, "Usage:") {
+				t.Errorf("output missing 'Usage:' line:\n%s", out)
+			}
+		})
+	}
+}
+
 func TestWarnIconExists(t *testing.T) {
 	app := &App{color: false}
 	icon := app.WarnIcon()

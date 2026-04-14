@@ -108,21 +108,22 @@ func (a *App) WatchStorePath() string {
 type command struct {
 	name    string
 	summary string
+	usage   string
 	run     func(app *App, args []string) error
 }
 
 var commands = []command{
-	{"init", "Initialize greenkeeper configuration", runInit},
-	{"watch", "Watch a PR for fixes", runWatch},
-	{"unwatch", "Stop watching a PR", runUnwatch},
-	{"list", "List watched PRs", runList},
-	{"status", "Show daemon and session status", runStatus},
-	{"daemon", "Manage the background daemon", runDaemon},
-	{"logs", "View logs", runLogs},
-	{"repo", "Manage registered repositories", runRepo},
-	{"config", "View or modify configuration", runConfigCmd},
-	{"clean", "Remove stale worktrees and logs", runClean},
-	{"version", "Print version information", runVersion},
+	{"init", "Initialize greenkeeper configuration", "greenkeeper init [--yes] [--provider <name>]", runInit},
+	{"watch", "Watch a PR for fixes", "greenkeeper watch <pr_number> [--repo <name>]", runWatch},
+	{"unwatch", "Stop watching a PR", "greenkeeper unwatch <pr_number> [--repo <name>]", runUnwatch},
+	{"list", "List watched PRs", "greenkeeper list [--repo <name>]", runList},
+	{"status", "Show daemon and session status", "greenkeeper status", runStatus},
+	{"daemon", "Manage the background daemon", "greenkeeper daemon <start|stop|status> [--foreground]", runDaemon},
+	{"logs", "View logs", "greenkeeper logs [--pr <N>] [--follow]", runLogs},
+	{"repo", "Manage registered repositories", "greenkeeper repo <add|remove|list>", runRepo},
+	{"config", "View or modify configuration", "greenkeeper config <show|edit|set> [key] [value]", runConfigCmd},
+	{"clean", "Remove stale worktrees and logs", "greenkeeper clean [--dry-run]", runClean},
+	{"version", "Print version information", "greenkeeper version", runVersion},
 }
 
 // Run is the main CLI entry point. Returns an exit code.
@@ -157,8 +158,19 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
+	if cmdName != "version" {
+		if err := CheckPrerequisites(); err != nil {
+			app.Errorf("Error: %v\n", err)
+			return 1
+		}
+	}
+
 	for _, cmd := range commands {
 		if cmd.name == cmdName {
+			if hasHelpFlag(cmdArgs) {
+				app.Printf("%s\n\n  %s\n\n%s %s\n", app.Bold(cmd.name), cmd.summary, app.Bold("Usage:"), cmd.usage)
+				return 0
+			}
 			if err := cmd.run(app, cmdArgs); err != nil {
 				app.Errorf("Error: %v\n", err)
 				return 1
@@ -379,6 +391,26 @@ func extractBoolFlag(args []string, name string) (bool, []string) {
 		}
 	}
 	return found, rest
+}
+
+func hasHelpFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == "--help" || arg == "-h" {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckPrerequisites verifies that required external tools are available on PATH.
+func CheckPrerequisites() error {
+	if _, err := exec.LookPath("gh"); err != nil {
+		return fmt.Errorf("GitHub CLI (gh) is not installed or not on PATH.\n  Install it from https://cli.github.com/")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		return fmt.Errorf("git is not installed or not on PATH.\n  Install it from https://git-scm.com/")
+	}
+	return nil
 }
 
 func truncate(s string, maxLen int) string {
