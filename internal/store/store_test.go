@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/russellhaering/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
 )
 
 func newTestStore(t *testing.T) *WatchStore {
@@ -310,9 +310,15 @@ func TestEntriesKeyedByRepoNameAndPRNumber(t *testing.T) {
 func TestRemoveByRepo(t *testing.T) {
 	s := newTestStore(t)
 
-	s.Add(makeEntry("repo-a", 1, "a1"))
-	s.Add(makeEntry("repo-a", 2, "a2"))
-	s.Add(makeEntry("repo-b", 1, "b1"))
+	if err := s.Add(makeEntry("repo-a", 1, "a1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Add(makeEntry("repo-a", 2, "a2")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Add(makeEntry("repo-b", 1, "b1")); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := s.RemoveByRepo("repo-a"); err != nil {
 		t.Fatalf("RemoveByRepo: %v", err)

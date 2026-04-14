@@ -46,6 +46,8 @@ Users install with:
 brew install RussellBloxwich/tap/greenkeeper
 ```
 
+From source, the module path is `github.com/russellbloxwich/greenkeeper`.
+
 ## Dry run locally
 
 With [GoReleaser installed](https://goreleaser.com/install/):

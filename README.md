@@ -1,41 +1,27 @@
 # Greenkeeper
 
-**Your PRs, quietly maintained.** A background daemon that watches your GitHub pull requests and dispatches AI agents to fix CI failures, rebase merge conflicts, and resolve review comments -- so you can focus on the work that matters.
+Local daemon: watch GitHub PRs you care about, and when something actually needs doing (CI red, merge conflicts, review threads still open), it starts an AI agent in a dedicated [git worktree](https://git-scm.com/docs/git-worktree). Your main checkout stays untouched. It never merges for you.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/RussellBloxwich/greenkeeper?label=release)](https://github.com/RussellBloxwich/greenkeeper/releases)
+[![Homebrew tap](https://img.shields.io/badge/homebrew-RussellBloxwich%2Ftap%2Fgreenkeeper-FBB040?logo=homebrew)](https://github.com/RussellBloxwich/homebrew-tap)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8.svg)](https://go.dev/)
 [![Platform: macOS | Linux](https://img.shields.io/badge/Platform-macOS%20%7C%20Linux-lightgrey.svg)]()
-
----
-
-## Why
-
-Open a few PRs across a couple of repos and suddenly you're spending half your day rebasing branches, re-running flaky tests, and fixing lint errors that didn't exist when you pushed. Greenkeeper handles that loop for you, autonomously and in the background.
-
-It's especially useful when you'd rather not broadcast that your PRs are being maintained by an AI -- maybe your org doesn't have a shared tool for this, or maybe you just prefer to keep your workflow to yourself. Greenkeeper runs locally, touches only your PRs, and the commits look like yours.
-
-## What It Fixes
-
-| Problem | Detection | Strategy |
-|---------|-----------|----------|
-| Merge conflict | `mergeable == CONFLICTING` | Rebase onto base branch, resolve, push |
-| CI failure | Failing status checks | Fetch logs, diagnose, fix source, push |
-| Review bot comments | Unresolved bot threads | Read comment, fix valid issues, push |
-| Human review comments | Unresolved reviewer threads | Evaluate merit, address valid ones, skip the rest |
-
-Each fix runs in an isolated [git worktree](https://git-scm.com/docs/git-worktree), so your local checkout is never touched.
 
 ## Install
 
 ```bash
-# Homebrew (macOS / Linux)
 brew install RussellBloxwich/tap/greenkeeper
+```
 
-# Or build from source
-go install github.com/russellhaering/greenkeeper/cmd/greenkeeper@latest
+Or from source:
 
-# Or clone and build
-git clone https://github.com/russellhaering/greenkeeper.git
+```bash
+go install github.com/russellbloxwich/greenkeeper/cmd/greenkeeper@latest
+```
+
+```bash
+git clone https://github.com/RussellBloxwich/greenkeeper.git
 cd greenkeeper
 go build -o greenkeeper ./cmd/greenkeeper
 ```
@@ -45,74 +31,61 @@ go build -o greenkeeper ./cmd/greenkeeper
 | Tool | Required | Purpose |
 |------|----------|---------|
 | [Go](https://go.dev/) 1.26+ | Build only | Compiling from source |
-| [GitHub CLI](https://cli.github.com/) (`gh`) | Yes | PR metadata, CI status, GraphQL queries |
+| [GitHub CLI](https://cli.github.com/) (`gh`) | Yes | PR metadata, CI status, GraphQL |
 | At least one AI provider CLI | Yes | Agent backend (see [Providers](#providers)) |
 
-## Quick Start
+---
+
+## Why this exists
+
+Most of my time on multi-PR weeks was not writing features. It was rebasing, re-reading the same failing logs, and clearing review threads. Greenkeeper is my attempt to automate that loop on hardware I already own: one binary, config under `~/.config` (nothing in the repo), and whatever `gh` is already logged into.
+
+The trade-off is on purpose. Everything runs locally, you keep merges and judgment calls, and outbound traffic is only what `gh` and your provider CLI already do. If you want a hosted autopilot, this is the wrong tool.
+
+## What it handles
+
+| Problem | Detection | Strategy |
+|---------|-----------|----------|
+| Merge conflict | `mergeable == CONFLICTING` | Rebase onto base branch, resolve, push |
+| CI failure | Failing status checks | Fetch logs, fix, push |
+| Review bot comments | Unresolved bot threads | Address valid findings, push |
+| Human review comments | Unresolved reviewer threads | Triage: fix what is real, reply or resolve what is not |
+
+## Quick start
 
 ```bash
-# First-time setup (interactive)
 greenkeeper init
-
-# Register a repo
 cd ~/code/my-project
 greenkeeper repo add
-
-# Watch a PR
 greenkeeper watch 42
-
-# Start the background daemon
 greenkeeper daemon start
-
-# Check on things
 greenkeeper list
 greenkeeper status
 ```
 
-That's it. The daemon polls every five minutes by default, picks up failing PRs, dispatches agents, and pushes fixes. You can close your terminal -- it runs natively in the background.
+By default the daemon polls every five minutes, picks up watched PRs that need work, and starts sessions until the limits you set. You can close the terminal; it keeps running in the background.
 
-## How It Works
+## How it works
 
-```
-                    ┌──────────────────────────┐
-                    │     Daemon Poll Loop      │
-                    │  (every 5min, background) │
-                    └────────────┬─────────────┘
-                                 │
-              ┌──────────────────┼──────────────────┐
-              ▼                  ▼                   ▼
-       ┌─────────────┐  ┌──────────────┐   ┌──────────────┐
-       │ Auto-discover│  │  Process     │   │   Cleanup    │
-       │ failing PRs  │  │  watchlist   │   │   finished   │
-       └─────────────┘  └──────┬───────┘   │   sessions   │
-                               │            └──────────────┘
-                               ▼
-                    ┌──────────────────────┐
-                    │  For each watched PR │
-                    │  ─────────────────── │
-                    │  1. Check merge state│
-                    │  2. Check CI status  │
-                    │  3. Check comments   │
-                    │  4. Launch AI agent  │
-                    │     in worktree      │
-                    └──────────────────────┘
-```
+On each tick it walks the watchlist, asks GitHub (through `gh`) for merge state, CI, and open review threads, and compares that to what you configured as "needs fixing." If a PR qualifies, it creates or reuses a worktree, builds a prompt with your naming rules and the review context, and execs your provider. When the session exits, it checks GitHub again. Clean PR drops off the list and the worktree goes away.
 
-### Multi-repo, multi-agent
+Rough flow: **poll**, **evaluate each watched PR**, **maybe start an agent in a worktree**, **reconcile watchlist and disk on exit**.
 
-Greenkeeper manages PRs across multiple repositories simultaneously. Each repo can use a different AI provider and its own concurrency limits. The daemon enforces a global cap on active sessions so your machine doesn't melt.
+### Multi-repo
+
+Register as many repos as you like. Each can set its own provider and concurrency; the daemon still caps total concurrent sessions so the machine stays usable.
 
 ## Providers
 
-Greenkeeper supports pluggable AI backends via a subprocess interface. Built-in adapters:
+Pluggable backends via subprocess. Built-in adapters:
 
 | Provider | CLI | Notes |
 |----------|-----|-------|
-| **Claude Code** | `claude` | Default. Uses `-p` flag with assembled prompt |
-| **Codex** | `codex` | OpenAI's Codex CLI |
-| **Generic** | Any shell command | Template substitution for `{{prompt}}`, `{{repo_name}}`, `{{worktree}}` |
+| **Claude Code** | `claude` | Default. Uses `-p` with the assembled prompt |
+| **Codex** | `codex` | OpenAI Codex CLI |
+| **Generic** | Your shell command | Templates: `{{prompt}}`, `{{prompt_file}}`, `{{repo_name}}`, `{{worktree}}` |
 
-Configure your provider during `greenkeeper init` or in `~/.config/greenkeeper/config.toml`:
+Configure during `greenkeeper init` or in `~/.config/greenkeeper/config.toml`:
 
 ```toml
 [providers.claude]
@@ -127,58 +100,56 @@ provider = "claude"
 
 | Command | Description |
 |---------|-------------|
-| `greenkeeper init` | Interactive first-time setup |
-| `greenkeeper watch <PR>` | Watch a PR for fixes |
-| `greenkeeper unwatch <PR>` | Stop watching a PR and clean up |
-| `greenkeeper list` | List watched PRs with live CI and session status |
-| `greenkeeper status` | Show daemon state, repos, and active sessions |
-| `greenkeeper daemon start\|stop\|status` | Manage the background daemon |
-| `greenkeeper logs [--pr N] [--follow]` | View daemon or session logs |
-| `greenkeeper repo add\|remove\|list` | Manage registered repositories |
-| `greenkeeper config show\|edit\|set` | View or modify configuration |
-| `greenkeeper clean [--dry-run]` | Remove stale worktrees and old logs |
-| `greenkeeper version` | Print version info |
+| `greenkeeper init` | First-time setup |
+| `greenkeeper watch <PR>` | Watch a PR |
+| `greenkeeper unwatch <PR>` | Stop watching and clean up |
+| `greenkeeper list` | Watched PRs with CI and session status |
+| `greenkeeper status` | Daemon and sessions |
+| `greenkeeper daemon start\|stop\|status` | Daemon control |
+| `greenkeeper logs [--pr N] [--follow]` | Logs |
+| `greenkeeper repo add\|remove\|list` | Registered repos |
+| `greenkeeper config show\|edit\|set` | Config |
+| `greenkeeper clean [--dry-run]` | Stale worktrees and logs |
+| `greenkeeper version` | Version |
 
-All commands support `--json` for machine-readable output and `--no-color` to suppress ANSI codes.
+Use `--json` or `--no-color` on supported commands when you need scripts or plain output.
 
 ## Configuration
 
-Global configuration lives in `~/.config/greenkeeper/config.toml`. Per-repo overrides are set via `[repos.<name>]` sections -- nothing is written to your repositories.
-
-Key settings:
+Global file: `~/.config/greenkeeper/config.toml`. Per-repo sections are `[repos.<name>]` only. No project-local greenkeeper config files, by design.
 
 ```toml
 [daemon]
-poll_interval = 300        # seconds between polls (default 5 minutes)
-max_concurrent = 2         # global active session limit
-max_session_runtime = 32400  # seconds before a session is killed (default 9h)
-auto_watch = true          # discover your failing PRs automatically
+poll_interval = 300
+max_concurrent = 2
+max_session_runtime = 32400
+auto_watch = true
 
 [default]
 provider = "claude"
 review_bot_usernames = ["cursor"]
 
 [naming]
-# Natural language prompts for how the agent names things
 commit_style = "conventional commits, lowercase, concise"
 branch_style = "kebab-case, prefix with fix/ or chore/"
 ```
 
 ## Safety
 
-- **No auto-merge.** Greenkeeper fixes PRs. You decide when to merge.
-- **Worktree isolation.** Every PR gets its own git worktree. Your local checkout is untouched.
-- **Safe pushes.** Always `--force-with-lease`, never `--force`. Never amends existing commits.
-- **Minimal changes.** The agent fixes what's broken. No drive-by refactoring.
-- **Bounded sessions.** Agents are killed after the configured timeout (default 9 hours).
-- **Local only.** No telemetry, no external services beyond GitHub and your chosen AI provider.
+- **No auto-merge.** It fixes branches; you merge when you want.
+- **Worktree isolation.** One worktree per PR session.
+- **Pushes.** Uses `--force-with-lease` after rebases, not blind `--force`. No amend on published history.
+- **Scoped changes.** Prompts aim at the failure or review, not drive-by refactors.
+- **Session cap.** Long-running sessions stop after `max_session_runtime` (default nine hours).
+- **No telemetry** in the binary itself. Network is whatever `gh` and your provider already use.
 
-## Disabling co-author attribution
+Automation that can push branches deserves the same respect as any other power tool: read the config, try it on a low-stakes repo first, and do not aim it at production until you are happy with how it behaves.
 
-If your AI provider adds `Co-authored-by` trailers and you'd prefer it didn't:
+## Disabling co-author attribution (Claude Code)
+
+If you want commits without provider footers:
 
 ```json
-// ~/.claude/settings.json (for Claude Code)
 {
   "attribution": {
     "commit": "",
@@ -187,14 +158,16 @@ If your AI provider adds `Co-authored-by` trailers and you'd prefer it didn't:
 }
 ```
 
+Put that in `~/.claude/settings.json` (or the path your Claude Code install uses).
+
 ## Documentation
 
-- [**SPEC.md**](SPEC.md) -- Exhaustive specification of all behavior, domain model, and configuration
-- [**CONTRIBUTING.md**](CONTRIBUTING.md) -- Development setup and contribution guidelines
-- [**RELEASING.md**](RELEASING.md) -- Version tags, Homebrew tap, and CI release flow
-- [**SECURITY.md**](SECURITY.md) -- Vulnerability reporting
-- [**CHANGELOG.md**](CHANGELOG.md) -- Release history
-- [**LICENSE**](LICENSE) -- MIT
+- [**SPEC.md**](SPEC.md) Full behaviour and config reference
+- [**CONTRIBUTING.md**](CONTRIBUTING.md) Hacking on the Go codebase
+- [**RELEASING.md**](RELEASING.md) Tags and Homebrew releases
+- [**SECURITY.md**](SECURITY.md) Reporting issues responsibly
+- [**CHANGELOG.md**](CHANGELOG.md) Release notes
+- [**LICENSE**](LICENSE) MIT
 
 ## License
 

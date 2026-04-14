@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/russellhaering/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
 )
 
 func baseParams() BuildParams {
@@ -241,7 +241,9 @@ func TestBuild_IncludesWorktreePath(t *testing.T) {
 func TestResolveInstructions_AgentInstructionsFile(t *testing.T) {
 	dir := t.TempDir()
 	content := "custom agent instructions"
-	os.WriteFile(filepath.Join(dir, "agent.md"), []byte(content), 0644)
+	if err := os.WriteFile(filepath.Join(dir, "agent.md"), []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	result := ResolveInstructions(dir, "agent.md", "default.md", "/nonexistent")
 	if result != content {
@@ -252,7 +254,9 @@ func TestResolveInstructions_AgentInstructionsFile(t *testing.T) {
 func TestResolveInstructions_DefaultInRepoRoot(t *testing.T) {
 	dir := t.TempDir()
 	content := "repo-root default instructions"
-	os.WriteFile(filepath.Join(dir, "AGENT.md"), []byte(content), 0644)
+	if err := os.WriteFile(filepath.Join(dir, "AGENT.md"), []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	result := ResolveInstructions(dir, "", "AGENT.md", "/nonexistent")
 	if result != content {
@@ -262,9 +266,13 @@ func TestResolveInstructions_DefaultInRepoRoot(t *testing.T) {
 
 func TestResolveInstructions_DefaultInDataDir(t *testing.T) {
 	dataDir := t.TempDir()
-	os.MkdirAll(filepath.Join(dataDir, "agents"), 0755)
+	if err := os.MkdirAll(filepath.Join(dataDir, "agents"), 0755); err != nil {
+		t.Fatal(err)
+	}
 	content := "data-dir default instructions"
-	os.WriteFile(filepath.Join(dataDir, "agents", "AGENT.md"), []byte(content), 0644)
+	if err := os.WriteFile(filepath.Join(dataDir, "agents", "AGENT.md"), []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	result := ResolveInstructions("/nonexistent/repo", "", "AGENT.md", dataDir)
 	if result != content {
@@ -276,10 +284,18 @@ func TestResolveInstructions_FallbackOrder(t *testing.T) {
 	repoDir := t.TempDir()
 	dataDir := t.TempDir()
 
-	os.WriteFile(filepath.Join(repoDir, "custom.md"), []byte("level1"), 0644)
-	os.WriteFile(filepath.Join(repoDir, "AGENT.md"), []byte("level2"), 0644)
-	os.MkdirAll(filepath.Join(dataDir, "agents"), 0755)
-	os.WriteFile(filepath.Join(dataDir, "agents", "AGENT.md"), []byte("level3"), 0644)
+	if err := os.WriteFile(filepath.Join(repoDir, "custom.md"), []byte("level1"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoDir, "AGENT.md"), []byte("level2"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dataDir, "agents"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, "agents", "AGENT.md"), []byte("level3"), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	// Level 1 wins when present
 	result := ResolveInstructions(repoDir, "custom.md", "AGENT.md", dataDir)
@@ -322,11 +338,17 @@ func TestResolveInstructionsForProvider_FollowsProviderPaths(t *testing.T) {
 
 	// Create provider-specific instructions (e.g., .claude/agents/greenkeeper.md)
 	providerDir := filepath.Join(repoDir, ".claude", "agents")
-	os.MkdirAll(providerDir, 0755)
-	os.WriteFile(filepath.Join(providerDir, "greenkeeper.md"), []byte("claude-specific instructions"), 0644)
+	if err := os.MkdirAll(providerDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(providerDir, "greenkeeper.md"), []byte("claude-specific instructions"), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	// Also create the default instructions file (lower priority)
-	os.WriteFile(filepath.Join(repoDir, "greenkeeper.md"), []byte("default instructions"), 0644)
+	if err := os.WriteFile(filepath.Join(repoDir, "greenkeeper.md"), []byte("default instructions"), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	// Provider-specific path should win over the default file
 	result := ResolveInstructionsForProvider(repoDir, "", "greenkeeper.md", dataDir, []string{".claude/agents/greenkeeper.md"})
@@ -341,7 +363,9 @@ func TestResolveInstructionsForProvider_FollowsProviderPaths(t *testing.T) {
 	}
 
 	// agentInstructions takes priority over provider-specific paths
-	os.WriteFile(filepath.Join(repoDir, "custom.md"), []byte("custom agent"), 0644)
+	if err := os.WriteFile(filepath.Join(repoDir, "custom.md"), []byte("custom agent"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	result = ResolveInstructionsForProvider(repoDir, "custom.md", "greenkeeper.md", dataDir, []string{".claude/agents/greenkeeper.md"})
 	if result != "custom agent" {
 		t.Errorf("expected custom agent instructions, got %q", result)

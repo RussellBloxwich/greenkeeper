@@ -8,7 +8,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/russellhaering/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
 )
 
 // ProcessHandle represents a running agent process.

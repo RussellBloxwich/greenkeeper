@@ -1,4 +1,4 @@
-module github.com/russellhaering/greenkeeper
+module github.com/russellbloxwich/greenkeeper
 
 go 1.26.1
 

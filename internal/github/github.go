@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/russellhaering/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
 )
 
 // CommandRunner executes a command and returns its combined output.

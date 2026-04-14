@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
-	"github.com/russellhaering/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
 )
 
 // DaemonConfig holds daemon-related settings.

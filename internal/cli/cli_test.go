@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/russellhaering/greenkeeper/internal/config"
-	"github.com/russellhaering/greenkeeper/internal/model"
-	"github.com/russellhaering/greenkeeper/internal/store"
+	"github.com/russellbloxwich/greenkeeper/internal/config"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/store"
 )
 
 func TestVersionCommand(t *testing.T) {
@@ -432,7 +432,9 @@ func TestListRepoFilters(t *testing.T) {
 func TestDaemonStatusRunning(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	os.WriteFile(filepath.Join(tmpDir, "daemon.pid"), []byte(strconv.Itoa(os.Getpid())), 0644)
+	if err := os.WriteFile(filepath.Join(tmpDir, "daemon.pid"), []byte(strconv.Itoa(os.Getpid())), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{"--data-dir", tmpDir, "daemon", "status"}, &stdout, &stderr)
@@ -467,9 +469,13 @@ func TestLogsDefaultsToDaemonLog(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	logDir := filepath.Join(tmpDir, "logs")
-	os.MkdirAll(logDir, 0755)
+	if err := os.MkdirAll(logDir, 0755); err != nil {
+		t.Fatal(err)
+	}
 	logContent := `{"ts":"2025-01-01T00:00:00Z","level":"info","msg":"test daemon message"}` + "\n"
-	os.WriteFile(filepath.Join(logDir, "daemon.jsonl"), []byte(logContent), 0644)
+	if err := os.WriteFile(filepath.Join(logDir, "daemon.jsonl"), []byte(logContent), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{"--data-dir", tmpDir, "logs"}, &stdout, &stderr)
@@ -513,11 +519,17 @@ func TestConfigSetUpdatesFile(t *testing.T) {
 func TestCleanDryRunDoesNotModify(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	config.Save(config.DefaultConfig(), filepath.Join(tmpDir, "config.toml"))
+	if err := config.Save(config.DefaultConfig(), filepath.Join(tmpDir, "config.toml")); err != nil {
+		t.Fatal(err)
+	}
 
 	staleDir := filepath.Join(tmpDir, "worktrees", "stale-repo", "pr-1")
-	os.MkdirAll(staleDir, 0755)
-	os.WriteFile(filepath.Join(staleDir, "file.txt"), []byte("data"), 0644)
+	if err := os.MkdirAll(staleDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staleDir, "file.txt"), []byte("data"), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{"--data-dir", tmpDir, "clean", "--dry-run"}, &stdout, &stderr)
@@ -539,7 +551,9 @@ func TestCleanDryRunDoesNotModify(t *testing.T) {
 func TestNoColorSuppressesANSI(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	os.WriteFile(filepath.Join(tmpDir, "daemon.pid"), []byte(strconv.Itoa(os.Getpid())), 0644)
+	if err := os.WriteFile(filepath.Join(tmpDir, "daemon.pid"), []byte(strconv.Itoa(os.Getpid())), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{"--data-dir", tmpDir, "--no-color", "daemon", "status"}, &stdout, &stderr)
@@ -561,7 +575,9 @@ func TestRepoAddRejectsNonGitDir(t *testing.T) {
 	tmpDir := t.TempDir()
 	nonGitDir := t.TempDir()
 
-	config.Save(config.DefaultConfig(), filepath.Join(tmpDir, "config.toml"))
+	if err := config.Save(config.DefaultConfig(), filepath.Join(tmpDir, "config.toml")); err != nil {
+		t.Fatal(err)
+	}
 
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{"--data-dir", tmpDir, "repo", "add", "--yes", nonGitDir}, &stdout, &stderr)
@@ -659,7 +675,9 @@ func TestListHeadersAllCaps(t *testing.T) {
 	}
 
 	ws := store.New(filepath.Join(tmpDir, "watchlist.json"))
-	ws.Add(model.WatchEntry{RepoName: "test/repo", PRNumber: 1, Branch: "fix", BaseBranch: "main", Title: "T", AddedAt: time.Now()})
+	if err := ws.Add(model.WatchEntry{RepoName: "test/repo", PRNumber: 1, Branch: "fix", BaseBranch: "main", Title: "T", AddedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
 
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{"--data-dir", tmpDir, "--no-color", "list"}, &stdout, &stderr)
@@ -680,9 +698,13 @@ func TestLogsFramingHeader(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	logDir := filepath.Join(tmpDir, "logs")
-	os.MkdirAll(logDir, 0755)
+	if err := os.MkdirAll(logDir, 0755); err != nil {
+		t.Fatal(err)
+	}
 	logContent := `{"ts":"2025-01-01T00:00:00Z","level":"info","msg":"test message"}` + "\n"
-	os.WriteFile(filepath.Join(logDir, "daemon.jsonl"), []byte(logContent), 0644)
+	if err := os.WriteFile(filepath.Join(logDir, "daemon.jsonl"), []byte(logContent), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{"--data-dir", tmpDir, "--no-color", "logs", "--lines", "10"}, &stdout, &stderr)
@@ -700,11 +722,17 @@ func TestLogsFramingHeader(t *testing.T) {
 func TestCleanDryRunPrefix(t *testing.T) {
 	tmpDir := t.TempDir()
 
-	config.Save(config.DefaultConfig(), filepath.Join(tmpDir, "config.toml"))
+	if err := config.Save(config.DefaultConfig(), filepath.Join(tmpDir, "config.toml")); err != nil {
+		t.Fatal(err)
+	}
 
 	staleDir := filepath.Join(tmpDir, "worktrees", "stale-repo", "pr-1")
-	os.MkdirAll(staleDir, 0755)
-	os.WriteFile(filepath.Join(staleDir, "file.txt"), []byte("data"), 0644)
+	if err := os.MkdirAll(staleDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staleDir, "file.txt"), []byte("data"), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{"--data-dir", tmpDir, "--no-color", "clean", "--dry-run"}, &stdout, &stderr)

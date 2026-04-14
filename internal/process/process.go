@@ -6,8 +6,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/russellhaering/greenkeeper/internal/model"
-	"github.com/russellhaering/greenkeeper/internal/provider"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/provider"
 )
 
 // Manager tracks active agent processes via in-memory state,
@@ -113,7 +113,7 @@ func (m *Manager) KillSession(key model.WatchKey, timeout time.Duration) error {
 
 	done := make(chan struct{})
 	go func() {
-		ts.Handle.Wait()
+		_, _ = ts.Handle.Wait()
 		close(done)
 	}()
 
@@ -139,7 +139,7 @@ func (m *Manager) KillAll(timeout time.Duration) {
 		wg.Add(1)
 		go func(k model.WatchKey) {
 			defer wg.Done()
-			m.KillSession(k, timeout)
+			_ = m.KillSession(k, timeout)
 		}(key)
 	}
 	wg.Wait()

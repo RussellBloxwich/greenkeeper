@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 
-	"github.com/russellhaering/greenkeeper/internal/cli"
+	"github.com/russellbloxwich/greenkeeper/internal/cli"
 )
 
 var (

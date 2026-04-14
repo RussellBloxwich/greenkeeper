@@ -372,16 +372,16 @@ cleanup_finished() {
         local bugbot_count
         bugbot_count=$(count_bugbot_comments "$pr_number")
         if [[ "$bugbot_count" == "0" ]]; then
-          log "CI green + mergeable + no bugbot comments for PR #$pr_number — removing from watchlist"
+          log "CI green + mergeable + no bugbot comments for PR #$pr_number; removing from watchlist"
           watchlist_remove "$pr_number"
           teardown_worktree "$pr_number"
         else
-          log "PR #$pr_number has $bugbot_count unresolved bugbot comment(s) — will re-spawn"
+          log "PR #$pr_number has $bugbot_count unresolved bugbot comment(s); will re-spawn"
         fi
       elif [[ "$mergeable" == "CONFLICTING" ]]; then
-        log "PR #$pr_number has merge conflicts — will re-spawn to rebase"
+        log "PR #$pr_number has merge conflicts; will re-spawn to rebase"
       else
-        log "CI still failing for PR #$pr_number — will re-spawn on next cycle"
+        log "CI still failing for PR #$pr_number; will re-spawn on next cycle"
       fi
     else
       # Check if fixer has exceeded max runtime
@@ -442,7 +442,7 @@ cmd_daemon() {
         bugbot_count=$(count_bugbot_comments "$pr_number")
 
         if [[ "$ci_failures" == "0" && "$ci_pending" == "0" && "$mergeable" == "MERGEABLE" && "$bugbot_count" == "0" ]]; then
-          log "PR #$pr_number fully clean — removing from watchlist"
+          log "PR #$pr_number fully clean; removing from watchlist"
           watchlist_remove "$pr_number"
           teardown_worktree "$pr_number"
           continue
@@ -742,7 +742,7 @@ cmd_start() {
   fi
 
   if ! command -v tmux &>/dev/null; then
-    echo "${dim}tmux not found — running in foreground${reset}"
+    echo "${dim}tmux not found; running in foreground${reset}"
     cmd_daemon
     return
   fi
@@ -892,7 +892,7 @@ case "$cmd" in
   fix)     cmd_watch "$@" ;;
   *)
     echo ""
-    echo "  ${bold}prwatch${reset} ${dim}— Keep your PRs green${reset}"
+    echo "  ${bold}prwatch${reset} ${dim}- Keep your PRs green${reset}"
     echo ""
     echo "  ${bold}Usage:${reset} prwatch <command> [args]"
     echo ""

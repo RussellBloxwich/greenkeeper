@@ -11,8 +11,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/russellhaering/greenkeeper/internal/config"
-	"github.com/russellhaering/greenkeeper/internal/store"
+	"github.com/russellbloxwich/greenkeeper/internal/config"
+	"github.com/russellbloxwich/greenkeeper/internal/store"
 )
 
 var validRepoName = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/russellhaering/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
 )
 
 func TestWriteAndReadSessionsFile(t *testing.T) {

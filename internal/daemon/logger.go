@@ -77,7 +77,9 @@ func (l *Logger) log(level, msg string, fields ...LogField) {
 	if _, err := l.file.Write(data); err != nil {
 		fmt.Fprintf(os.Stderr, "greenkeeper: log write error: %v\n", err)
 	}
-	l.file.Write([]byte("\n"))
+	if _, err := l.file.Write([]byte("\n")); err != nil {
+		fmt.Fprintf(os.Stderr, "greenkeeper: log write error: %v\n", err)
+	}
 }
 
 func (l *Logger) Info(msg string, fields ...LogField)  { l.log("info", msg, fields...) }
@@ -107,14 +109,14 @@ func (l *Logger) maybeRotate() {
 	for i := l.maxFiles; i >= 1; i-- {
 		src := fmt.Sprintf("%s.%d", l.path, i)
 		if i == l.maxFiles {
-			os.Remove(src)
+			_ = os.Remove(src)
 		} else {
-			os.Rename(src, fmt.Sprintf("%s.%d", l.path, i+1))
+			_ = os.Rename(src, fmt.Sprintf("%s.%d", l.path, i+1))
 		}
 	}
 
-	l.file.Close()
-	os.Rename(l.path, l.path+".1")
+	_ = l.file.Close()
+	_ = os.Rename(l.path, l.path+".1")
 
 	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {

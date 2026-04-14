@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Go module path is now `github.com/russellbloxwich/greenkeeper` (update `go install` and imports).
+
 ### Added
 
 - Core CLI with `init`, `watch`, `unwatch`, `list`, `status`, `logs`, `clean`, `version` commands

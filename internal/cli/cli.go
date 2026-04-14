@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/russellhaering/greenkeeper/internal/config"
-	"github.com/russellhaering/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/config"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
 )
 
 var (

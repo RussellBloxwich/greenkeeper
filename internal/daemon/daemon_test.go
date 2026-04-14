@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/russellhaering/greenkeeper/internal/config"
-	"github.com/russellhaering/greenkeeper/internal/github"
-	"github.com/russellhaering/greenkeeper/internal/model"
-	"github.com/russellhaering/greenkeeper/internal/process"
-	"github.com/russellhaering/greenkeeper/internal/provider"
+	"github.com/russellbloxwich/greenkeeper/internal/config"
+	"github.com/russellbloxwich/greenkeeper/internal/github"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/process"
+	"github.com/russellbloxwich/greenkeeper/internal/provider"
 )
 
 // ---------------------------------------------------------------------------
@@ -365,7 +365,9 @@ func TestLoggerWritesJSONL(t *testing.T) {
 	}
 
 	var first map[string]interface{}
-	json.Unmarshal([]byte(lines[0]), &first)
+	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil {
+		t.Fatal(err)
+	}
 	if first["level"] != "info" {
 		t.Errorf("first line level: got %v, want info", first["level"])
 	}

@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/russellhaering/greenkeeper/internal/config"
-	"github.com/russellhaering/greenkeeper/internal/provider"
+	"github.com/russellbloxwich/greenkeeper/internal/config"
+	"github.com/russellbloxwich/greenkeeper/internal/provider"
 )
 
 func runInit(app *App, args []string) error {
@@ -130,7 +130,9 @@ func runInit(app *App, args []string) error {
 
 	dataDir := app.DataDir()
 	for _, sub := range []string{"logs", "logs/sessions", "worktrees"} {
-		os.MkdirAll(filepath.Join(dataDir, sub), 0o755)
+		if err := os.MkdirAll(filepath.Join(dataDir, sub), 0o755); err != nil {
+			return fmt.Errorf("creating %s: %w", sub, err)
+		}
 	}
 
 	app.Printf("\n%s Configuration written to %s\n", app.SuccessIcon(), cfgPath)

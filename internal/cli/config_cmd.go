@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
-	"github.com/russellhaering/greenkeeper/internal/config"
+	"github.com/russellbloxwich/greenkeeper/internal/config"
 )
 
 func runConfigCmd(app *App, args []string) error {

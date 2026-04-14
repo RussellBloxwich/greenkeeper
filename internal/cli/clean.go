@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/russellhaering/greenkeeper/internal/store"
+	"github.com/russellbloxwich/greenkeeper/internal/store"
 )
 
 func runClean(app *App, args []string) error {

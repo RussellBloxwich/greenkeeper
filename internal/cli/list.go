@@ -7,10 +7,10 @@ import (
 	"sort"
 	"time"
 
-	"github.com/russellhaering/greenkeeper/internal/github"
-	"github.com/russellhaering/greenkeeper/internal/model"
-	"github.com/russellhaering/greenkeeper/internal/process"
-	"github.com/russellhaering/greenkeeper/internal/store"
+	"github.com/russellbloxwich/greenkeeper/internal/github"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/process"
+	"github.com/russellbloxwich/greenkeeper/internal/store"
 )
 
 type listEntry struct {

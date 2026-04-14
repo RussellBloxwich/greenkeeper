@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/russellhaering/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
 )
 
 func extractCmd(t *testing.T, p Provider, params model.LaunchParams) *exec.Cmd {

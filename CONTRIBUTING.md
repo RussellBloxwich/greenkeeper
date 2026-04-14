@@ -30,7 +30,7 @@ Open a [feature request](../../issues/new?template=feature_request.md) describin
 ### Getting Started
 
 ```bash
-git clone https://github.com/russellhaering/greenkeeper.git
+git clone https://github.com/RussellBloxwich/greenkeeper.git
 cd greenkeeper
 go build -o greenkeeper ./cmd/greenkeeper
 ```

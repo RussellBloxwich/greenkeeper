@@ -6,10 +6,10 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/russellhaering/greenkeeper/internal/model"
-	"github.com/russellhaering/greenkeeper/internal/process"
-	"github.com/russellhaering/greenkeeper/internal/store"
-	"github.com/russellhaering/greenkeeper/internal/worktree"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/process"
+	"github.com/russellbloxwich/greenkeeper/internal/store"
+	"github.com/russellbloxwich/greenkeeper/internal/worktree"
 )
 
 func runUnwatch(app *App, args []string) error {
@@ -90,7 +90,7 @@ func killActiveSession(app *App, repoName string, prNumber int) {
 			time.Sleep(200 * time.Millisecond)
 		}
 
-		syscall.Kill(s.PID, syscall.SIGKILL)
+		_ = syscall.Kill(s.PID, syscall.SIGKILL)
 		app.Printf("  %s Force-killed active session (PID %d)\n", app.SuccessIcon(), s.PID)
 		return
 	}

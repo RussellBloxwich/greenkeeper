@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/gofrs/flock"
-	"github.com/russellhaering/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
 )
 
 // WatchStore manages a JSON file of PR watch entries with file locking and
@@ -33,7 +33,7 @@ func (s *WatchStore) Load() ([]model.WatchEntry, error) {
 	if err := fl.RLock(); err != nil {
 		return nil, fmt.Errorf("acquiring read lock: %w", err)
 	}
-	defer fl.Unlock()
+	defer func() { _ = fl.Unlock() }()
 
 	return s.readFile()
 }
@@ -88,7 +88,7 @@ func (s *WatchStore) Get(key model.WatchKey) (*model.WatchEntry, error) {
 	if err := fl.RLock(); err != nil {
 		return nil, fmt.Errorf("acquiring read lock: %w", err)
 	}
-	defer fl.Unlock()
+	defer func() { _ = fl.Unlock() }()
 
 	entries, err := s.readFile()
 	if err != nil {
@@ -219,6 +219,6 @@ func (s *WatchStore) withExclusiveLock(fn func() error) error {
 	if err := fl.Lock(); err != nil {
 		return fmt.Errorf("acquiring exclusive lock: %w", err)
 	}
-	defer fl.Unlock()
+	defer func() { _ = fl.Unlock() }()
 	return fn()
 }

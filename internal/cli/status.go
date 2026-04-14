@@ -10,9 +10,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/russellhaering/greenkeeper/internal/model"
-	"github.com/russellhaering/greenkeeper/internal/process"
-	"github.com/russellhaering/greenkeeper/internal/store"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/process"
+	"github.com/russellbloxwich/greenkeeper/internal/store"
 )
 
 func runStatus(app *App, args []string) error {

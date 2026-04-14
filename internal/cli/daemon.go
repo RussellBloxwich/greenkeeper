@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/russellhaering/greenkeeper/internal/config"
-	"github.com/russellhaering/greenkeeper/internal/daemon"
+	"github.com/russellbloxwich/greenkeeper/internal/config"
+	"github.com/russellbloxwich/greenkeeper/internal/daemon"
 )
 
 func runDaemon(app *App, args []string) error {
@@ -75,7 +75,7 @@ func runDaemonStart(app *App, args []string) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("starting daemon: %w", err)
 	}
-	cmd.Process.Release()
+	_ = cmd.Process.Release()
 
 	time.Sleep(1 * time.Second)
 
@@ -110,7 +110,7 @@ func runDaemonStop(app *App, _ []string) error {
 	}
 
 	app.Printf("Stopping daemon (PID %d)...\n", pid)
-	syscall.Kill(pid, syscall.SIGTERM)
+	_ = syscall.Kill(pid, syscall.SIGTERM)
 
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
@@ -122,7 +122,7 @@ func runDaemonStop(app *App, _ []string) error {
 		}
 	}
 
-	syscall.Kill(pid, syscall.SIGKILL)
+	_ = syscall.Kill(pid, syscall.SIGKILL)
 	time.Sleep(500 * time.Millisecond)
 	os.Remove(pidPath)
 	app.Printf("%s Daemon killed (did not stop gracefully)\n", app.PendingIcon())

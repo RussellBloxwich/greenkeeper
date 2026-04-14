@@ -8,14 +8,14 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/russellhaering/greenkeeper/internal/config"
-	"github.com/russellhaering/greenkeeper/internal/github"
-	"github.com/russellhaering/greenkeeper/internal/model"
-	"github.com/russellhaering/greenkeeper/internal/process"
-	"github.com/russellhaering/greenkeeper/internal/prompt"
-	"github.com/russellhaering/greenkeeper/internal/provider"
-	"github.com/russellhaering/greenkeeper/internal/store"
-	"github.com/russellhaering/greenkeeper/internal/worktree"
+	"github.com/russellbloxwich/greenkeeper/internal/config"
+	"github.com/russellbloxwich/greenkeeper/internal/github"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/process"
+	"github.com/russellbloxwich/greenkeeper/internal/prompt"
+	"github.com/russellbloxwich/greenkeeper/internal/provider"
+	"github.com/russellbloxwich/greenkeeper/internal/store"
+	"github.com/russellbloxwich/greenkeeper/internal/worktree"
 )
 
 func runWatch(app *App, args []string) error {

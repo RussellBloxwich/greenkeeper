@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/russellhaering/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
 )
 
 func mockRunner(responses map[string]struct {

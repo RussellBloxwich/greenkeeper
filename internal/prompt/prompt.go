@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/russellhaering/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/model"
 )
 
 const DefaultPrompt = `You are an autonomous code-fixing agent. Your job is to get this pull request into a mergeable, CI-passing state with no unresolved review comments.
