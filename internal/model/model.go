@@ -27,6 +27,8 @@ type WatchEntry struct {
 	AddedAt       time.Time  `json:"added_at"`
 	LastCheckedAt *time.Time `json:"last_checked_at,omitempty"`
 	LastSessionID string     `json:"last_session_id,omitempty"`
+	AttemptCount  int        `json:"attempt_count,omitempty"`
+	Paused        bool       `json:"paused,omitempty"`
 }
 
 // WatchKey returns the composite key for this entry.
@@ -88,6 +90,7 @@ type PRHealthSnapshot struct {
 	CIFailures        int             `json:"ci_failures"`
 	CIPending         int             `json:"ci_pending"`
 	CITotal           int             `json:"ci_total"`
+	FailingChecks     []string        `json:"failing_checks,omitempty"`
 	BotCommentCount   int             `json:"bot_comment_count"`
 	HumanCommentCount int             `json:"human_comment_count"`
 	PRState           PRState         `json:"pr_state"`

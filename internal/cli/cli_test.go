@@ -798,3 +798,31 @@ func TestWarnIconExists(t *testing.T) {
 		t.Errorf("expected ANSI code in colored WarnIcon, got %q", icon)
 	}
 }
+
+func TestParsePRRef(t *testing.T) {
+	tests := []struct {
+		input   string
+		want    PRRef
+		wantErr bool
+	}{
+		{"42", PRRef{Number: 42}, false},
+		{"https://github.com/acme/app/pull/123", PRRef{Number: 123, Owner: "acme", Repo: "app"}, false},
+		{"https://github.com/acme/app/pull/123/", PRRef{Number: 123, Owner: "acme", Repo: "app"}, false},
+		{"acme/app#99", PRRef{Number: 99, Owner: "acme", Repo: "app"}, false},
+		{"0", PRRef{}, true},
+		{"-5", PRRef{}, true},
+		{"notanumber", PRRef{}, true},
+		{"acme/app#notanumber", PRRef{}, true},
+		{"https://github.com/bad-url", PRRef{}, true},
+	}
+	for _, tt := range tests {
+		got, err := parsePRRef(tt.input)
+		if (err != nil) != tt.wantErr {
+			t.Errorf("parsePRRef(%q) error = %v, wantErr %v", tt.input, err, tt.wantErr)
+			continue
+		}
+		if !tt.wantErr && got != tt.want {
+			t.Errorf("parsePRRef(%q) = %+v, want %+v", tt.input, got, tt.want)
+		}
+	}
+}

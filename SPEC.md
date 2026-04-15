@@ -1592,31 +1592,41 @@ Minimum viable product. Single provider, basic daemon.
 - [x] Codex CLI provider adapter.
 - [x] Generic shell provider adapter.
 - [x] Per-repo configuration via `[repos.X]` sections.
-- [ ] Per-repo concurrency limits.
-- [ ] Naming convention config and prompt injection.
-- [ ] `greenkeeper config show` / `config edit` / `config set`.
-- [ ] `--json` output on all applicable commands.
+- [x] Per-repo concurrency limits.
+- [x] Naming convention config and prompt injection.
+- [x] `greenkeeper config show` / `config edit` / `config set`.
+- [x] `--json` output on all applicable commands.
 - [x] Log rotation.
 - [x] Human review comment triage in prompts.
-- [ ] `--dry-run` on `clean`.
+- [x] `--dry-run` on `clean`.
 - [x] Multi-repo registry.
 - [x] Auto-watch discovery.
+- [x] Watch by PR URL and `owner/repo#N` shorthand.
+- [x] Retry awareness: attempt count, configurable max retries, paused state.
+- [x] PR health snapshot and failing check names injected into agent prompts.
+- [x] `daemon stop` is idempotent (exit 0 when already stopped).
+- [x] `greenkeeper doctor` prerequisite and config validation command.
+- [x] `greenkeeper stats` local session metrics from daemon logs.
+- [x] Configurable notifications (desktop and webhook) on session completion.
 
 ### 19.3 Phase 3: Distribution
 
 - [ ] Homebrew formula.
 - [ ] Goreleaser config for cross-platform builds.
 - [ ] Man page generation.
-- [ ] Shell completions (bash, zsh, fish).
+- [x] Shell completions (bash, zsh, fish).
 - [x] CI/CD workflows (GitHub Actions).
 
 ### 19.4 Future Extensions (Not Required)
 
 - Webhook-based event triggers instead of polling.
-- Notification support (Slack, email) for fix completions and failures.
-- Metrics collection (fix success rate, average fix time).
 - Direct GitHub API support (bypass `gh` CLI).
 - Team-wide shared config.
 - Persistent session history database.
+- Per-failure-type prompt customization (different instructions for CI vs. reviews vs. conflicts).
+- Structured log viewer (`logs --pretty` with colorized, formatted output).
+- `config show` showing effective merged config (shows raw file today).
+- `config set` for arbitrary dotted keys (fixed allowlist today).
+- Graceful shutdown SIGKILL after SIGTERM timeout (only SIGTERM today).
 
 ____

@@ -1,11 +1,12 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
-	"strconv"
 	"syscall"
 	"time"
 
+	"github.com/russellbloxwich/greenkeeper/internal/config"
 	"github.com/russellbloxwich/greenkeeper/internal/model"
 	"github.com/russellbloxwich/greenkeeper/internal/process"
 	"github.com/russellbloxwich/greenkeeper/internal/store"
@@ -17,17 +18,32 @@ func runUnwatch(app *App, args []string) error {
 	keepWorktree, args := extractBoolFlag(args, "--keep-worktree")
 
 	if len(args) == 0 {
-		return fmt.Errorf("usage: greenkeeper unwatch <pr_number> [--repo <owner/repo>] [--keep-worktree]")
+		return fmt.Errorf("usage: greenkeeper unwatch <pr_number|url|owner/repo#N> [--repo <owner/repo>] [--keep-worktree]")
 	}
 
-	prNumber, err := strconv.Atoi(args[0])
-	if err != nil || prNumber <= 0 {
-		return fmt.Errorf("invalid PR number: %s", args[0])
+	ref, err := parsePRRef(args[0])
+	if err != nil {
+		return err
 	}
+	prNumber := ref.Number
 
 	cfg, err := app.LoadConfig()
 	if err != nil {
 		return err
+	}
+
+	if ref.Owner != "" && ref.Repo != "" && repoFlag == "" {
+		slug := ref.Owner + "/" + ref.Repo
+		for name, rc := range cfg.Repos {
+			resolved := config.ResolveRepoConfig(cfg, name, rc.Path)
+			if resolved.Owner == ref.Owner && resolved.Repo == ref.Repo {
+				repoFlag = name
+				break
+			}
+		}
+		if repoFlag == "" {
+			return fmt.Errorf("repository %s is not registered; run 'greenkeeper repo add' first", slug)
+		}
 	}
 
 	repo, err := resolveRepo(cfg, repoFlag)
@@ -53,6 +69,16 @@ func runUnwatch(app *App, args []string) error {
 				app.Printf("  %s Removed worktree\n", app.SuccessIcon())
 			}
 		}
+	}
+
+	if app.Opts.JSON {
+		enc := json.NewEncoder(app.stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]interface{}{
+			"repo_name": repo.Name,
+			"pr_number": prNumber,
+			"unwatched": true,
+		})
 	}
 
 	app.Printf("%s Unwatched PR #%d in %s\n", app.SuccessIcon(), prNumber, repo.Name)

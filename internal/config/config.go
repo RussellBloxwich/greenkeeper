@@ -13,11 +13,19 @@ import (
 
 // DaemonConfig holds daemon-related settings.
 type DaemonConfig struct {
-	PollInterval      int    `toml:"poll_interval"`
-	MaxConcurrent     int    `toml:"max_concurrent"`
-	MaxSessionRuntime int    `toml:"max_session_runtime"`
-	LogLevel          string `toml:"log_level"`
-	AutoWatch         bool   `toml:"auto_watch"`
+	PollInterval      int              `toml:"poll_interval"`
+	MaxConcurrent     int              `toml:"max_concurrent"`
+	MaxSessionRuntime int              `toml:"max_session_runtime"`
+	MaxRetries        int              `toml:"max_retries"`
+	LogLevel          string           `toml:"log_level"`
+	AutoWatch         bool             `toml:"auto_watch"`
+	Notifications     NotificationConfig `toml:"notifications"`
+}
+
+// NotificationConfig controls how the daemon reports session outcomes.
+type NotificationConfig struct {
+	WebhookURL string `toml:"webhook_url,omitempty"`
+	Desktop    bool   `toml:"desktop,omitempty"`
 }
 
 // GitHubConfig is reserved for future direct-API support.
@@ -73,6 +81,7 @@ func DefaultConfig() *Config {
 			PollInterval:      300,
 			MaxConcurrent:     2,
 			MaxSessionRuntime: 32400,
+			MaxRetries:        5,
 			LogLevel:          "info",
 			AutoWatch:         true,
 		},
@@ -202,6 +211,19 @@ func ResolveRepoConfig(cfg *Config, repoName string, repoRoot string) ResolvedRe
 	}
 
 	return resolved
+}
+
+// ValidateRepos checks that every registered repo can resolve to non-empty
+// Owner and Repo values. Returns a list of names that fail the check.
+func ValidateRepos(cfg *Config) []string {
+	var bad []string
+	for name, rc := range cfg.Repos {
+		resolved := ResolveRepoConfig(cfg, name, rc.Path)
+		if resolved.Owner == "" || resolved.Repo == "" {
+			bad = append(bad, name)
+		}
+	}
+	return bad
 }
 
 func applyEnvOverrides(cfg *Config) {

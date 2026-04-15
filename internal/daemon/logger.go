@@ -22,6 +22,46 @@ func SessionField(id string) LogField               { return Field("session_id",
 func EventField(event string) LogField              { return Field("event", event) }
 func ErrField(err error) LogField                   { return Field("error", err.Error()) }
 
+// LogLevel controls which messages are written.
+type LogLevel int
+
+const (
+	LevelDebug LogLevel = iota
+	LevelInfo
+	LevelWarn
+	LevelError
+)
+
+// ParseLogLevel converts a string to a LogLevel. Unrecognized values default
+// to LevelInfo.
+func ParseLogLevel(s string) LogLevel {
+	switch s {
+	case "debug":
+		return LevelDebug
+	case "warn":
+		return LevelWarn
+	case "error":
+		return LevelError
+	default:
+		return LevelInfo
+	}
+}
+
+func levelFromString(s string) LogLevel {
+	switch s {
+	case "debug":
+		return LevelDebug
+	case "info":
+		return LevelInfo
+	case "warn":
+		return LevelWarn
+	case "error":
+		return LevelError
+	default:
+		return LevelInfo
+	}
+}
+
 // Logger writes structured JSONL log entries with automatic rotation.
 type Logger struct {
 	file     *os.File
@@ -29,6 +69,7 @@ type Logger struct {
 	mu       sync.Mutex
 	maxSize  int64
 	maxFiles int
+	level    LogLevel
 }
 
 const (
@@ -50,13 +91,24 @@ func NewLogger(path string) (*Logger, error) {
 		path:     path,
 		maxSize:  defaultMaxLogSize,
 		maxFiles: defaultMaxLogFiles,
+		level:    LevelInfo,
 	}, nil
+}
+
+// SetLevel changes the minimum log level.
+func (l *Logger) SetLevel(lvl LogLevel) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.level = lvl
 }
 
 func (l *Logger) log(level, msg string, fields ...LogField) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.file == nil {
+		return
+	}
+	if levelFromString(level) < l.level {
 		return
 	}
 	l.maybeRotate()

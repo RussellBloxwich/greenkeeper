@@ -30,22 +30,22 @@ var testParams = model.LaunchParams{
 
 func TestNewFromConfig_Claude(t *testing.T) {
 	p := NewFromConfig(model.ProviderConfig{Name: "claude", Command: "claude"})
-	if _, ok := p.(*claudeProvider); !ok {
-		t.Fatalf("expected *claudeProvider, got %T", p)
+	if _, ok := p.(*templateProvider); !ok {
+		t.Fatalf("expected *templateProvider, got %T", p)
 	}
 }
 
 func TestNewFromConfig_Codex(t *testing.T) {
 	p := NewFromConfig(model.ProviderConfig{Name: "codex", Command: "codex"})
-	if _, ok := p.(*codexProvider); !ok {
-		t.Fatalf("expected *codexProvider, got %T", p)
+	if _, ok := p.(*templateProvider); !ok {
+		t.Fatalf("expected *templateProvider, got %T", p)
 	}
 }
 
 func TestNewFromConfig_Custom(t *testing.T) {
 	p := NewFromConfig(model.ProviderConfig{Name: "my-agent", Command: "my-agent"})
-	if _, ok := p.(*genericProvider); !ok {
-		t.Fatalf("expected *genericProvider, got %T", p)
+	if _, ok := p.(*templateProvider); !ok {
+		t.Fatalf("expected *templateProvider, got %T", p)
 	}
 }
 
@@ -58,7 +58,7 @@ func TestProviderName(t *testing.T) {
 	}{
 		{"claude", "claude"},
 		{"codex", "codex"},
-		{"my-agent", "custom"},
+		{"my-agent", "my-agent"},
 	}
 	for _, tt := range tests {
 		p := NewFromConfig(model.ProviderConfig{Name: tt.cfgName})
@@ -71,7 +71,11 @@ func TestProviderName(t *testing.T) {
 // --- Claude command construction ---
 
 func TestClaudeBuildCmd(t *testing.T) {
-	p := NewFromConfig(model.ProviderConfig{Name: "claude", Command: "claude"})
+	p := NewFromConfig(model.ProviderConfig{
+		Name:         "claude",
+		Command:      "claude",
+		ArgsTemplate: "-p {{prompt}} --allowedTools 'Bash,Read,Write,Edit'",
+	})
 	cmd := extractCmd(t, p, testParams)
 
 	if cmd.Path == "" && len(cmd.Args) == 0 {
@@ -100,7 +104,11 @@ func TestClaudeBuildCmd(t *testing.T) {
 // --- Codex command construction ---
 
 func TestCodexBuildCmd(t *testing.T) {
-	p := NewFromConfig(model.ProviderConfig{Name: "codex", Command: "codex"})
+	p := NewFromConfig(model.ProviderConfig{
+		Name:         "codex",
+		Command:      "codex",
+		ArgsTemplate: "--quiet --auto-edit {{prompt}}",
+	})
 	cmd := extractCmd(t, p, testParams)
 
 	wantArgs := []string{"codex", "--quiet", "--auto-edit", testParams.Prompt}
@@ -193,11 +201,11 @@ func TestResolveProvider_PerRepoPrecedence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Name() != "custom" {
-		t.Errorf("expected custom provider for per-repo, got %q", p.Name())
+	if p.Name() != "my-agent" {
+		t.Errorf("expected my-agent provider for per-repo, got %q", p.Name())
 	}
-	if _, ok := p.(*genericProvider); !ok {
-		t.Errorf("expected *genericProvider, got %T", p)
+	if _, ok := p.(*templateProvider); !ok {
+		t.Errorf("expected *templateProvider, got %T", p)
 	}
 }
 
@@ -307,8 +315,8 @@ func TestProviderCommandOnPATHValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveProvider should succeed for configured provider even if not on PATH: %v", err)
 	}
-	if p.Name() != "custom" {
-		t.Errorf("expected custom provider, got %q", p.Name())
+	if p.Name() != "missing-cmd" {
+		t.Errorf("expected missing-cmd provider, got %q", p.Name())
 	}
 }
 

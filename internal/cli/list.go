@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/russellbloxwich/greenkeeper/internal/config"
 	"github.com/russellbloxwich/greenkeeper/internal/github"
 	"github.com/russellbloxwich/greenkeeper/internal/model"
 	"github.com/russellbloxwich/greenkeeper/internal/process"
@@ -76,8 +77,8 @@ func runList(app *App, args []string) error {
 	var jsonEntries []listEntry
 
 	for _, e := range entries {
-		owner, repo := splitOwnerRepo(e.RepoName)
-		health, _ := gh.GetPRHealth(owner, repo, e.PRNumber, cfg.Default.ReviewBotUsernames)
+		resolved := config.ResolveRepoConfig(cfg, e.RepoName, "")
+		health, _ := gh.GetPRHealth(resolved.Owner, resolved.Repo, e.PRNumber, resolved.ReviewBotUsernames)
 
 		de := displayEntry{entry: e, health: health}
 		grouped[e.RepoName] = append(grouped[e.RepoName], de)

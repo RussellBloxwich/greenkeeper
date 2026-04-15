@@ -447,6 +447,56 @@ func TestResolveRepoConfig_EmptyReviewBotUsernames(t *testing.T) {
 	}
 }
 
+func TestResolveRepoConfig_OwnerRepoFromConfig(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Repos["myapp"] = RepoConfig{
+		Path:  "/tmp/myapp",
+		Owner: "acme",
+		Repo:  "myapp",
+	}
+
+	resolved := ResolveRepoConfig(cfg, "myapp", "/tmp/myapp")
+	if resolved.Owner != "acme" {
+		t.Errorf("Owner = %q, want %q", resolved.Owner, "acme")
+	}
+	if resolved.Repo != "myapp" {
+		t.Errorf("Repo = %q, want %q", resolved.Repo, "myapp")
+	}
+}
+
+func TestResolveRepoConfig_OwnerRepoFallbackFromSlashKey(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Repos["acme/frontend"] = RepoConfig{Path: "/tmp/frontend"}
+
+	resolved := ResolveRepoConfig(cfg, "acme/frontend", "/tmp/frontend")
+	if resolved.Owner != "acme" {
+		t.Errorf("Owner = %q, want %q", resolved.Owner, "acme")
+	}
+	if resolved.Repo != "frontend" {
+		t.Errorf("Repo = %q, want %q", resolved.Repo, "frontend")
+	}
+}
+
+func TestValidateRepos_BadKey(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Repos["myapp"] = RepoConfig{Path: "/tmp/myapp"}
+
+	bad := ValidateRepos(cfg)
+	if len(bad) != 1 || bad[0] != "myapp" {
+		t.Errorf("ValidateRepos = %v, want [myapp]", bad)
+	}
+}
+
+func TestValidateRepos_AllGood(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Repos["acme/app"] = RepoConfig{Path: "/tmp/app"}
+
+	bad := ValidateRepos(cfg)
+	if len(bad) != 0 {
+		t.Errorf("ValidateRepos = %v, want empty", bad)
+	}
+}
+
 func TestLoadDefault(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("GREENKEEPER_DATA_DIR", dir)

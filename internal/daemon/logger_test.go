@@ -123,6 +123,7 @@ func TestLogger_AllLevels(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewLogger: %v", err)
 	}
+	logger.SetLevel(LevelDebug)
 
 	tests := []struct {
 		fn    func(string, ...LogField)

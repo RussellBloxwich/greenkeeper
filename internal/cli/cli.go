@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/russellbloxwich/greenkeeper/internal/config"
@@ -123,6 +124,8 @@ var commands = []command{
 	{"repo", "Manage registered repositories", "greenkeeper repo <add|remove|list>", runRepo},
 	{"config", "View or modify configuration", "greenkeeper config <show|edit|set> [key] [value]", runConfigCmd},
 	{"clean", "Remove stale worktrees and logs", "greenkeeper clean [--dry-run]", runClean},
+	{"stats", "Show session statistics from daemon logs", "greenkeeper stats", runStats},
+	{"doctor", "Check prerequisites and configuration", "greenkeeper doctor", runDoctor},
 	{"version", "Print version information", "greenkeeper version", runVersion},
 }
 
@@ -158,7 +161,15 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	if cmdName != "version" {
+	if cmdName == "completion" {
+		if err := runCompletion(app, cmdArgs); err != nil {
+			app.Errorf("Error: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+
+	if cmdName != "version" && cmdName != "doctor" {
 		if err := CheckPrerequisites(); err != nil {
 			app.Errorf("Error: %v\n", err)
 			return 1
@@ -411,6 +422,53 @@ func CheckPrerequisites() error {
 		return fmt.Errorf("git is not installed or not on PATH.\n  Install it from https://git-scm.com/")
 	}
 	return nil
+}
+
+// PRRef is a parsed PR reference from user input.
+type PRRef struct {
+	Number int
+	Owner  string
+	Repo   string
+}
+
+// parsePRRef parses a PR reference from user input. Supported formats:
+//   - 123 (bare PR number)
+//   - https://github.com/owner/repo/pull/123
+//   - owner/repo#123
+func parsePRRef(s string) (PRRef, error) {
+	// GitHub URL: https://github.com/owner/repo/pull/123
+	if strings.Contains(s, "github.com/") && strings.Contains(s, "/pull/") {
+		idx := strings.Index(s, "github.com/")
+		rest := s[idx+len("github.com/"):]
+		parts := strings.SplitN(rest, "/", 4) // owner/repo/pull/123
+		if len(parts) == 4 && parts[2] == "pull" {
+			n, err := strconv.Atoi(strings.TrimRight(parts[3], "/"))
+			if err == nil && n > 0 {
+				return PRRef{Number: n, Owner: parts[0], Repo: parts[1]}, nil
+			}
+		}
+		return PRRef{}, fmt.Errorf("could not parse PR URL: %s", s)
+	}
+
+	// owner/repo#123
+	if idx := strings.Index(s, "#"); idx > 0 {
+		slug := s[:idx]
+		numStr := s[idx+1:]
+		if o, r, ok := strings.Cut(slug, "/"); ok && o != "" && r != "" {
+			n, err := strconv.Atoi(numStr)
+			if err == nil && n > 0 {
+				return PRRef{Number: n, Owner: o, Repo: r}, nil
+			}
+		}
+		return PRRef{}, fmt.Errorf("could not parse PR reference: %s (expected owner/repo#N)", s)
+	}
+
+	// Bare integer
+	n, err := strconv.Atoi(s)
+	if err != nil || n <= 0 {
+		return PRRef{}, fmt.Errorf("invalid PR number: %s (expected a number, URL, or owner/repo#N)", s)
+	}
+	return PRRef{Number: n}, nil
 }
 
 func truncate(s string, maxLen int) string {

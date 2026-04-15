@@ -88,7 +88,7 @@ func (c *mockGHClient) ListUserOpenPRs(owner, repo, _ string) ([]github.PRSummar
 
 func (c *mockGHClient) GetUser() (string, error) { return c.username, nil }
 
-func (c *mockGHClient) GetReviewThreads(_, _ string, _ int) ([]model.ReviewThread, error) {
+func (c *mockGHClient) GetReviewThreads(_, _ string, _ int, _ []string) ([]model.ReviewThread, error) {
 	return c.threads, nil
 }
 
@@ -336,6 +336,7 @@ func TestLoggerWritesJSONL(t *testing.T) {
 		t.Fatalf("NewLogger: %v", err)
 	}
 
+	logger.SetLevel(LevelDebug)
 	logger.Info("test message", RepoField("myrepo"), PRField(42))
 	logger.Warn("warning msg", EventField("test_event"))
 	logger.Error("error msg", ErrField(fmt.Errorf("something broke")))
@@ -410,6 +411,36 @@ func TestLoggerRotation(t *testing.T) {
 	}
 	if info.Size() > 2048 {
 		t.Errorf("main log after rotation is %d bytes, expected < 2048", info.Size())
+	}
+}
+
+func TestLoggerLevelFiltering(t *testing.T) {
+	tmpDir := t.TempDir()
+	logPath := filepath.Join(tmpDir, "test.log")
+
+	logger, err := NewLogger(logPath)
+	if err != nil {
+		t.Fatalf("NewLogger: %v", err)
+	}
+
+	logger.SetLevel(LevelWarn)
+	logger.Debug("should be filtered")
+	logger.Info("should be filtered")
+	logger.Warn("should appear")
+	logger.Error("should appear")
+	logger.Close()
+
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("reading log: %v", err)
+	}
+	content := string(data)
+
+	if strings.Contains(content, "should be filtered") {
+		t.Error("debug/info messages should be filtered at warn level")
+	}
+	if !strings.Contains(content, "should appear") {
+		t.Error("warn/error messages should pass through at warn level")
 	}
 }
 

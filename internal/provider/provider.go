@@ -68,108 +68,116 @@ func (h *osProcessHandle) Kill() error {
 	return nil
 }
 
-// --- Claude Code provider ---
+// --- Template-based provider (handles claude, codex, and custom) ---
 
-type claudeProvider struct {
+type templateProvider struct {
 	cfg model.ProviderConfig
 }
 
-func (p *claudeProvider) Name() string { return "claude" }
-
-func (p *claudeProvider) buildCmd(params model.LaunchParams) *exec.Cmd {
-	args := []string{"-p", params.Prompt, "--allowedTools", "Bash,Read,Write,Edit"}
-	cmd := exec.Command("claude", args...)
-	cmd.Dir = params.WorktreePath
-	cmd.Env = buildEnv(params)
-	return cmd
+func (p *templateProvider) Name() string {
+	if p.cfg.Name != "" {
+		return p.cfg.Name
+	}
+	return p.cfg.Command
 }
 
-func (p *claudeProvider) Launch(params model.LaunchParams) (ProcessHandle, error) {
-	cmd := p.buildCmd(params)
-	logFile, err := redirectOutput(cmd, params.LogPath)
-	if err != nil {
-		return nil, err
+const promptSentinel = "\x00__GK_PROMPT__\x00"
+
+func (p *templateProvider) buildCmd(params model.LaunchParams) *exec.Cmd {
+	command := p.cfg.Command
+	if command == "" {
+		command = p.cfg.Name
 	}
-	if err := cmd.Start(); err != nil {
-		if logFile != nil {
-			logFile.Close()
+
+	isBuiltIn := p.cfg.Name == "claude" || p.cfg.Name == "codex"
+	if isBuiltIn {
+		// For built-in providers: expand the template with a sentinel for
+		// {{prompt}}, split on whitespace, then swap the sentinel for the
+		// real prompt so it stays as one argument.
+		safe := params
+		safe.Prompt = promptSentinel
+		expanded := expandTemplate(p.cfg.ArgsTemplate, safe, p.cfg.InstructionsFile)
+		args := splitArgs(expanded)
+		for i, a := range args {
+			if a == promptSentinel {
+				args[i] = params.Prompt
+			}
 		}
-		return nil, fmt.Errorf("start claude: %w", err)
+		cmd := exec.Command(command, args...)
+		cmd.Dir = params.WorktreePath
+		cmd.Env = buildEnv(params)
+		return cmd
 	}
-	return &osProcessHandle{cmd: cmd, logFile: logFile}, nil
-}
 
-// --- Codex CLI provider ---
-
-type codexProvider struct {
-	cfg model.ProviderConfig
-}
-
-func (p *codexProvider) Name() string { return "codex" }
-
-func (p *codexProvider) buildCmd(params model.LaunchParams) *exec.Cmd {
-	args := []string{"--quiet", "--auto-edit", params.Prompt}
-	cmd := exec.Command("codex", args...)
-	cmd.Dir = params.WorktreePath
-	cmd.Env = buildEnv(params)
-	return cmd
-}
-
-func (p *codexProvider) Launch(params model.LaunchParams) (ProcessHandle, error) {
-	cmd := p.buildCmd(params)
-	logFile, err := redirectOutput(cmd, params.LogPath)
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		if logFile != nil {
-			logFile.Close()
-		}
-		return nil, fmt.Errorf("start codex: %w", err)
-	}
-	return &osProcessHandle{cmd: cmd, logFile: logFile}, nil
-}
-
-// --- Generic Shell provider ---
-
-type genericProvider struct {
-	cfg model.ProviderConfig
-}
-
-func (p *genericProvider) Name() string { return "custom" }
-
-func (p *genericProvider) buildCmd(params model.LaunchParams) *exec.Cmd {
+	// Custom providers run via sh -c so users can use pipes and redirects.
 	expanded := expandTemplate(p.cfg.ArgsTemplate, params, p.cfg.InstructionsFile)
-	shellCmd := p.cfg.Command + " " + expanded
+	shellCmd := command + " " + expanded
 	cmd := exec.Command("sh", "-c", shellCmd)
 	cmd.Dir = params.WorktreePath
-	env := buildEnv(params)
-	env = append(env, "GREENKEEPER_PROMPT="+params.Prompt)
-	cmd.Env = env
+	cmd.Env = buildEnv(params)
+	cmd.Env = append(cmd.Env, "GREENKEEPER_PROMPT="+params.Prompt)
 	return cmd
 }
 
-func (p *genericProvider) Launch(params model.LaunchParams) (ProcessHandle, error) {
-	promptFile, err := writePromptFile(params.Prompt)
-	if err != nil {
-		return nil, fmt.Errorf("writing prompt file: %w", err)
+func (p *templateProvider) Launch(params model.LaunchParams) (ProcessHandle, error) {
+	isBuiltIn := p.cfg.Name == "claude" || p.cfg.Name == "codex"
+
+	var promptFile string
+	if !isBuiltIn {
+		var err error
+		promptFile, err = writePromptFile(params.Prompt)
+		if err != nil {
+			return nil, fmt.Errorf("writing prompt file: %w", err)
+		}
+		params.PromptFile = promptFile
 	}
-	params.PromptFile = promptFile
 
 	cmd := p.buildCmd(params)
 	logFile, err := redirectOutput(cmd, params.LogPath)
 	if err != nil {
-		os.Remove(promptFile)
+		if promptFile != "" {
+			os.Remove(promptFile)
+		}
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
 		if logFile != nil {
 			logFile.Close()
 		}
-		os.Remove(promptFile)
-		return nil, fmt.Errorf("start generic provider: %w", err)
+		if promptFile != "" {
+			os.Remove(promptFile)
+		}
+		return nil, fmt.Errorf("start %s: %w", p.Name(), err)
 	}
 	return &osProcessHandle{cmd: cmd, logFile: logFile, promptFile: promptFile}, nil
+}
+
+// splitArgs does a simple shell-style split on spaces, respecting single and
+// double quotes. Good enough for the arg templates we define.
+func splitArgs(s string) []string {
+	var args []string
+	var current strings.Builder
+	inSingle := false
+	inDouble := false
+	for _, r := range s {
+		switch {
+		case r == '\'' && !inDouble:
+			inSingle = !inSingle
+		case r == '"' && !inSingle:
+			inDouble = !inDouble
+		case r == ' ' && !inSingle && !inDouble:
+			if current.Len() > 0 {
+				args = append(args, current.String())
+				current.Reset()
+			}
+		default:
+			current.WriteRune(r)
+		}
+	}
+	if current.Len() > 0 {
+		args = append(args, current.String())
+	}
+	return args
 }
 
 // --- Helpers ---
@@ -223,20 +231,14 @@ func redirectOutput(cmd *exec.Cmd, logPath string) (*os.File, error) {
 	return logFile, nil
 }
 
-// NewFromConfig creates a Provider from a ProviderConfig.
+// NewFromConfig creates a Provider from a ProviderConfig. All provider kinds
+// (claude, codex, custom) use the same template-based implementation; built-in
+// providers simply have sensible default ArgsTemplate values.
 func NewFromConfig(cfg model.ProviderConfig) Provider {
-	name := cfg.Name
-	if name == "" {
-		name = cfg.Command
+	if cfg.Name == "" {
+		cfg.Name = cfg.Command
 	}
-	switch name {
-	case "claude":
-		return &claudeProvider{cfg: cfg}
-	case "codex":
-		return &codexProvider{cfg: cfg}
-	default:
-		return &genericProvider{cfg: cfg}
-	}
+	return &templateProvider{cfg: cfg}
 }
 
 // IsAvailable checks if a provider's command is on $PATH.

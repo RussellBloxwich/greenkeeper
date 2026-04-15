@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"strconv"
 	"time"
 
 	"github.com/russellbloxwich/greenkeeper/internal/config"
@@ -22,17 +21,33 @@ func runWatch(app *App, args []string) error {
 	repoFlag, args := extractFlag(args, "--repo")
 
 	if len(args) == 0 {
-		return fmt.Errorf("usage: greenkeeper watch <pr_number> [--repo <name>]")
+		return fmt.Errorf("usage: greenkeeper watch <pr_number|url|owner/repo#N> [--repo <name>]")
 	}
 
-	prNumber, err := strconv.Atoi(args[0])
-	if err != nil || prNumber <= 0 {
-		return fmt.Errorf("invalid PR number: %s", args[0])
+	ref, err := parsePRRef(args[0])
+	if err != nil {
+		return err
 	}
+	prNumber := ref.Number
 
 	cfg, err := app.LoadConfig()
 	if err != nil {
 		return err
+	}
+
+	// If the PR ref includes owner/repo, try to find the matching registered repo.
+	if ref.Owner != "" && ref.Repo != "" && repoFlag == "" {
+		slug := ref.Owner + "/" + ref.Repo
+		for name, rc := range cfg.Repos {
+			resolved := config.ResolveRepoConfig(cfg, name, rc.Path)
+			if resolved.Owner == ref.Owner && resolved.Repo == ref.Repo {
+				repoFlag = name
+				break
+			}
+		}
+		if repoFlag == "" {
+			return fmt.Errorf("repository %s is not registered; run 'greenkeeper repo add' first", slug)
+		}
 	}
 
 	repo, err := resolveRepo(cfg, repoFlag)
@@ -47,6 +62,18 @@ func runWatch(app *App, args []string) error {
 	}
 
 	ws := store.New(app.WatchStorePath())
+
+	// If the PR is already watched and paused, re-watching unpauses it.
+	existing, _ := ws.Get(model.WatchKey{RepoName: repo.Name, PRNumber: prNumber})
+	if existing != nil && existing.Paused {
+		_ = ws.Update(existing.WatchKey(), func(e *model.WatchEntry) {
+			e.Paused = false
+			e.AttemptCount = 0
+		})
+		app.Printf("%s Resumed PR #%d in %s (was paused after %d attempts)\n", app.SuccessIcon(), prNumber, repo.Name, existing.AttemptCount)
+		return nil
+	}
+
 	entry := model.WatchEntry{
 		RepoName:   repo.Name,
 		PRNumber:   prNumber,
@@ -153,7 +180,7 @@ func runOneShotFix(app *App, cfg *config.Config, repo *model.Repository, entry m
 	instructions := prompt.ResolveInstructionsForProvider(repo.Path, resolved.AgentInstructions, instructionsFile, app.DataDir(), providerPaths)
 
 	gh := github.NewClient()
-	reviews, err := gh.GetReviewThreads(repo.Owner, repo.Repo, entry.PRNumber)
+	reviews, err := gh.GetReviewThreads(repo.Owner, repo.Repo, entry.PRNumber, resolved.ReviewBotUsernames)
 	if err != nil {
 		app.Errorf("%s Failed to fetch review threads, continuing without: %v\n", app.PendingIcon(), err)
 	}

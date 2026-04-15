@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/russellbloxwich/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/process"
 	"github.com/russellbloxwich/greenkeeper/internal/store"
 )
 
@@ -27,6 +30,18 @@ func runClean(app *App, args []string) error {
 	for _, e := range entries {
 		key := filepath.Join(e.RepoName, fmt.Sprintf("pr-%d", e.PRNumber))
 		activeWorktrees[key] = true
+	}
+
+	// Track worktrees with a running session so --all does not kill them.
+	runningWorktrees := make(map[string]bool)
+	sessionsPath := filepath.Join(dataDir, "sessions.json")
+	if sd, err := process.ReadSessionsFile(sessionsPath); err == nil {
+		for _, s := range sd.Sessions {
+			if s.Status == model.SessionRunning {
+				key := filepath.Join(s.RepoName, fmt.Sprintf("pr-%d", s.PRNumber))
+				runningWorktrees[key] = true
+			}
+		}
 	}
 
 	worktreeRoot := filepath.Join(dataDir, "worktrees")
@@ -54,7 +69,7 @@ func runClean(app *App, args []string) error {
 				return filepath.SkipDir
 			}
 
-			if !activeWorktrees[rel] || all {
+			if !activeWorktrees[rel] || (all && !runningWorktrees[rel]) {
 				if dryRun {
 					app.Printf("  %s Would remove worktree: %s\n", app.Dim("(dry-run)"), rel)
 				} else {
@@ -86,7 +101,8 @@ func runClean(app *App, args []string) error {
 			if err != nil {
 				continue
 			}
-			if finfo.ModTime().Before(cutoff) || all {
+			staleLog := finfo.ModTime().Before(cutoff)
+		if staleLog || all {
 				logPath := filepath.Join(sessLogDir, entry.Name())
 				if dryRun {
 					app.Printf("  %s Would remove log: %s\n", app.Dim("(dry-run)"), entry.Name())
@@ -97,6 +113,16 @@ func runClean(app *App, args []string) error {
 				removedLogs++
 			}
 		}
+	}
+
+	if app.Opts.JSON {
+		enc := json.NewEncoder(app.stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]interface{}{
+			"worktrees_removed": removedWorktrees,
+			"logs_removed":      removedLogs,
+			"dry_run":           dryRun,
+		})
 	}
 
 	if removedWorktrees == 0 && removedLogs == 0 {

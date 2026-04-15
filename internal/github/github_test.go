@@ -300,7 +300,7 @@ func TestGetReviewThreads_BotAndHuman(t *testing.T) {
 		"api graphql": {output: resp, err: nil},
 	}))
 
-	threads, err := client.GetReviewThreads("owner", "repo", 10)
+	threads, err := client.GetReviewThreads("owner", "repo", 10, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -429,11 +429,88 @@ func TestGetReviewThreads_GraphQLError(t *testing.T) {
 		"api graphql": {output: resp, err: nil},
 	}))
 
-	_, err := client.GetReviewThreads("owner", "repo", 1)
+	_, err := client.GetReviewThreads("owner", "repo", 1, nil)
 	if err == nil {
 		t.Fatal("expected error for GraphQL errors, got nil")
 	}
 	if !strings.Contains(err.Error(), "rate limited") {
 		t.Errorf("error = %q, expected to contain 'rate limited'", err.Error())
+	}
+}
+
+func TestIsBotAuthor(t *testing.T) {
+	tests := []struct {
+		login        string
+		botUsernames []string
+		want         bool
+	}{
+		{"lint-bot[bot]", nil, true},
+		{"cursor[bot]", nil, true},
+		{"reviewer", nil, false},
+		{"cursor", []string{"cursor"}, true},
+		{"coderabbit", []string{"coderabbit"}, true},
+		{"coderabbit[bot]", []string{"coderabbit"}, true},
+		{"unrelated", []string{"cursor"}, false},
+	}
+	for _, tt := range tests {
+		got := IsBotAuthor(tt.login, tt.botUsernames)
+		if got != tt.want {
+			t.Errorf("IsBotAuthor(%q, %v) = %v, want %v", tt.login, tt.botUsernames, got, tt.want)
+		}
+	}
+}
+
+func TestGetReviewThreads_ConfiguredBotUsernames(t *testing.T) {
+	resp, _ := json.Marshal(map[string]interface{}{
+		"data": map[string]interface{}{
+			"repository": map[string]interface{}{
+				"pullRequest": map[string]interface{}{
+					"reviewThreads": map[string]interface{}{
+						"nodes": []map[string]interface{}{
+							{
+								"id":         "T1",
+								"isResolved": false,
+								"comments": map[string]interface{}{
+									"nodes": []map[string]interface{}{
+										{"author": map[string]string{"login": "coderabbit"}, "body": "issue", "path": "a.go", "line": 1},
+									},
+								},
+							},
+							{
+								"id":         "T2",
+								"isResolved": false,
+								"comments": map[string]interface{}{
+									"nodes": []map[string]interface{}{
+										{"author": map[string]string{"login": "human-dev"}, "body": "nit", "path": "b.go", "line": 5},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	})
+
+	client := NewClientWithRunner(mockRunner(map[string]struct {
+		output []byte
+		err    error
+	}{
+		"api graphql": {output: resp, err: nil},
+	}))
+
+	threads, err := client.GetReviewThreads("o", "r", 1, []string{"coderabbit"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(threads) != 2 {
+		t.Fatalf("got %d threads, want 2", len(threads))
+	}
+	if !threads[0].IsBot {
+		t.Error("thread[0] (coderabbit) should be classified as bot via config")
+	}
+	if threads[1].IsBot {
+		t.Error("thread[1] (human-dev) should not be classified as bot")
 	}
 }

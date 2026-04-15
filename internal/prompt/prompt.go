@@ -64,6 +64,7 @@ type BuildParams struct {
 	PRTitle             string
 	HeadBranch          string
 	BaseBranch          string
+	Health              *model.PRHealthSnapshot
 	Naming              *model.NamingConfig
 	Reviews             []model.ReviewThread
 	AttemptNum          int
@@ -93,7 +94,35 @@ func Build(params BuildParams) string {
 	fmt.Fprintf(&b, "- **Base branch**: %s\n", params.BaseBranch)
 	b.WriteString("\n")
 
-	// 4. Naming conventions (only if any fields are set)
+	// 4. Current health status
+	if params.Health != nil {
+		h := params.Health
+		b.WriteString("## Current Health\n\n")
+		fmt.Fprintf(&b, "- **Merge state**: %s\n", h.Mergeable)
+		fmt.Fprintf(&b, "- **CI**: %d/%d passing", h.CITotal-h.CIFailures-h.CIPending, h.CITotal)
+		if h.CIFailures > 0 {
+			fmt.Fprintf(&b, ", %d failing", h.CIFailures)
+		}
+		if h.CIPending > 0 {
+			fmt.Fprintf(&b, ", %d pending", h.CIPending)
+		}
+		b.WriteString("\n")
+		if len(h.FailingChecks) > 0 {
+			b.WriteString("- **Failing checks**:")
+			for _, name := range h.FailingChecks {
+				fmt.Fprintf(&b, " `%s`", name)
+			}
+			b.WriteString("\n")
+		}
+		if h.BotCommentCount > 0 {
+			fmt.Fprintf(&b, "- **Unresolved bot comments**: %d\n", h.BotCommentCount)
+		}
+		if h.HumanCommentCount > 0 {
+			fmt.Fprintf(&b, "- **Unresolved human comments**: %d\n", h.HumanCommentCount)
+		}
+		b.WriteString("\n")
+	}
+
 	if params.Naming.HasContent() {
 		b.WriteString("## Naming Conventions\n\n")
 		if params.Naming.CommitStyle != "" {
@@ -111,7 +140,7 @@ func Build(params BuildParams) string {
 		b.WriteString("\n")
 	}
 
-	// 5. Review comment context -- split by bot vs human
+	// 6. Review comment context -- split by bot vs human
 	if len(params.Reviews) > 0 {
 		var botThreads, humanThreads []model.ReviewThread
 		for _, t := range params.Reviews {
@@ -137,7 +166,7 @@ func Build(params BuildParams) string {
 		}
 	}
 
-	// 6. Session metadata
+	// 7. Session metadata
 	b.WriteString("## Session\n\n")
 	if params.AttemptNum > 0 {
 		fmt.Fprintf(&b, "- **Attempt**: %d (retry)\n", params.AttemptNum)

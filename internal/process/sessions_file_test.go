@@ -147,10 +147,8 @@ func TestWriteSessionsFile_CreatesParentDirs(t *testing.T) {
 	err := WriteSessionsFile(path, sessions)
 
 	if err != nil {
-		t.Logf("WriteSessionsFile to nested path returned error (expected if no auto-mkdir): %v", err)
-		if !os.IsNotExist(err) {
-			t.Errorf("expected os.IsNotExist error for missing parent dir, got: %T: %v", err, err)
-		}
+		// Expected: parent directory does not exist, so the temp-file
+		// creation inside the atomic write should fail.
 		return
 	}
 

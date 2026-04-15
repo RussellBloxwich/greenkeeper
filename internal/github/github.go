@@ -25,7 +25,7 @@ type Client interface {
 	GetPRHealth(owner, repo string, number int, botUsernames []string) (*model.PRHealthSnapshot, error)
 	ListUserOpenPRs(owner, repo, username string) ([]PRSummary, error)
 	GetUser() (string, error)
-	GetReviewThreads(owner, repo string, number int) ([]model.ReviewThread, error)
+	GetReviewThreads(owner, repo string, number int, botUsernames []string) ([]model.ReviewThread, error)
 	GetCIJobLogs(owner, repo string, jobID int64) (string, error)
 	GetRepoMetadata(owner, repo string) (*RepoMeta, error)
 }
@@ -159,6 +159,7 @@ func (c *ghClient) GetPRHealth(owner, repo string, number int, botUsernames []st
 		Mergeable         string `json:"mergeable"`
 		State             string `json:"state"`
 		StatusCheckRollup []struct {
+			Name       string `json:"name"`
 			State      string `json:"state"`
 			Status     string `json:"status"`
 			Conclusion string `json:"conclusion"`
@@ -185,31 +186,24 @@ func (c *ghClient) GetPRHealth(owner, repo string, number int, botUsernames []st
 			// skipped counts as passed
 		case check.Status == "COMPLETED":
 			snap.CIFailures++
+			if check.Name != "" {
+				snap.FailingChecks = append(snap.FailingChecks, check.Name)
+			}
 		default:
 			snap.CIPending++
 		}
 	}
 
-	threads, err := c.GetReviewThreads(owner, repo, number)
+	threads, err := c.GetReviewThreads(owner, repo, number, botUsernames)
 	if err != nil {
 		return nil, fmt.Errorf("GetPRHealth: fetching review threads: %w", err)
-	}
-
-	botSet := make(map[string]bool, len(botUsernames))
-	for _, u := range botUsernames {
-		botSet[u] = true
 	}
 
 	for _, t := range threads {
 		if t.IsResolved {
 			continue
 		}
-		isBot := t.IsBot
-		if len(t.Comments) > 0 {
-			author := t.Comments[0].Author
-			isBot = botSet[author] || botSet[strings.TrimSuffix(author, "[bot]")]
-		}
-		if isBot {
+		if t.IsBot {
 			snap.BotCommentCount++
 		} else {
 			snap.HumanCommentCount++
@@ -273,8 +267,10 @@ func (c *ghClient) GetUser() (string, error) {
 	return login, nil
 }
 
-// GetReviewThreads fetches review threads via the GraphQL API.
-func (c *ghClient) GetReviewThreads(owner, repo string, number int) ([]model.ReviewThread, error) {
+// GetReviewThreads fetches review threads via the GraphQL API. The
+// botUsernames list is used to classify each thread's first author as bot or
+// human, matching the same logic used in GetPRHealth.
+func (c *ghClient) GetReviewThreads(owner, repo string, number int, botUsernames []string) ([]model.ReviewThread, error) {
 	query := `query($owner: String!, $repo: String!, $pr: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $pr) {
@@ -364,7 +360,7 @@ func (c *ghClient) GetReviewThreads(owner, repo string, number int) ([]model.Rev
 				Line:   c.Line,
 			})
 			if i == 0 {
-				t.IsBot = isBotLogin(c.Author.Login)
+				t.IsBot = IsBotAuthor(c.Author.Login, botUsernames)
 			}
 		}
 
@@ -374,9 +370,19 @@ func (c *ghClient) GetReviewThreads(owner, repo string, number int) ([]model.Rev
 	return threads, nil
 }
 
-// isBotLogin returns true if the login looks like a GitHub bot (ends with [bot]).
-func isBotLogin(login string) bool {
-	return strings.HasSuffix(login, "[bot]")
+// IsBotAuthor returns true if the login is a known bot: either it ends with
+// [bot] or it appears in the configured botUsernames list (with or without
+// the [bot] suffix).
+func IsBotAuthor(login string, botUsernames []string) bool {
+	if strings.HasSuffix(login, "[bot]") {
+		return true
+	}
+	for _, u := range botUsernames {
+		if u == login || u == strings.TrimSuffix(login, "[bot]") {
+			return true
+		}
+	}
+	return false
 }
 
 // GetCIJobLogs fetches the logs for a specific CI job.
@@ -451,6 +457,8 @@ func parsePRState(s string) model.PRState {
 	case "MERGED":
 		return model.PRMerged
 	default:
+		// Treat unrecognized states as open to avoid accidentally
+		// cleaning up PRs that GitHub reports with a new/unexpected value.
 		return model.PROpen
 	}
 }

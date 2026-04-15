@@ -77,39 +77,69 @@ func runDaemonStart(app *App, args []string) error {
 	}
 	_ = cmd.Process.Release()
 
-	time.Sleep(1 * time.Second)
-
-	if running, pid := isDaemonRunning(dataDir); running {
-		app.Printf("%s Daemon started (PID %d)\n", app.SuccessIcon(), pid)
-	} else {
-		app.Printf("%s Daemon may have failed to start; check logs at %s\n",
-			app.PendingIcon(), filepath.Join(dataDir, "logs", "daemon.jsonl"))
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(500 * time.Millisecond)
+		if running, pid := isDaemonRunning(dataDir); running {
+			if app.Opts.JSON {
+				return json.NewEncoder(app.stdout).Encode(map[string]interface{}{
+					"started": true, "pid": pid,
+				})
+			}
+			app.Printf("%s Daemon started (PID %d)\n", app.SuccessIcon(), pid)
+			return nil
+		}
 	}
 
-	return nil
+	app.Errorf("%s Daemon failed to start; check logs at %s\n",
+		app.FailIcon(), filepath.Join(dataDir, "logs", "daemon.jsonl"))
+	return fmt.Errorf("daemon did not become healthy within 5 seconds")
 }
 
 func runDaemonStop(app *App, _ []string) error {
 	dataDir := app.DataDir()
 	pidPath := filepath.Join(dataDir, "daemon.pid")
 
+	jsonResult := func(stopped bool) error {
+		if app.Opts.JSON {
+			return json.NewEncoder(app.stdout).Encode(map[string]interface{}{
+				"stopped": stopped,
+			})
+		}
+		return nil
+	}
+
 	data, err := os.ReadFile(pidPath)
 	if err != nil {
-		return fmt.Errorf("daemon is not running (no PID file)")
+		if app.Opts.JSON {
+			return jsonResult(true)
+		}
+		app.Printf("Daemon is not running.\n")
+		return nil
 	}
 
 	pid, err := parsePID(data)
 	if err != nil {
 		os.Remove(pidPath)
-		return fmt.Errorf("invalid PID file")
+		if app.Opts.JSON {
+			return jsonResult(true)
+		}
+		app.Printf("Daemon is not running (cleaned up invalid PID file).\n")
+		return nil
 	}
 
 	if err := syscall.Kill(pid, 0); err != nil {
 		os.Remove(pidPath)
-		return fmt.Errorf("daemon is not running (stale PID file cleaned up)")
+		if app.Opts.JSON {
+			return jsonResult(true)
+		}
+		app.Printf("Daemon is not running (cleaned up stale PID file).\n")
+		return nil
 	}
 
-	app.Printf("Stopping daemon (PID %d)...\n", pid)
+	if !app.Opts.JSON {
+		app.Printf("Stopping daemon (PID %d)...\n", pid)
+	}
 	_ = syscall.Kill(pid, syscall.SIGTERM)
 
 	deadline := time.Now().Add(30 * time.Second)
@@ -117,6 +147,9 @@ func runDaemonStop(app *App, _ []string) error {
 		time.Sleep(500 * time.Millisecond)
 		if err := syscall.Kill(pid, 0); err != nil {
 			os.Remove(pidPath)
+			if app.Opts.JSON {
+				return jsonResult(true)
+			}
 			app.Printf("%s Daemon stopped\n", app.SuccessIcon())
 			return nil
 		}
@@ -125,6 +158,9 @@ func runDaemonStop(app *App, _ []string) error {
 	_ = syscall.Kill(pid, syscall.SIGKILL)
 	time.Sleep(500 * time.Millisecond)
 	os.Remove(pidPath)
+	if app.Opts.JSON {
+		return jsonResult(true)
+	}
 	app.Printf("%s Daemon killed (did not stop gracefully)\n", app.PendingIcon())
 	return nil
 }

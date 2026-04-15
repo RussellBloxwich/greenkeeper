@@ -15,6 +15,7 @@ import (
 	"github.com/russellbloxwich/greenkeeper/internal/config"
 	"github.com/russellbloxwich/greenkeeper/internal/github"
 	"github.com/russellbloxwich/greenkeeper/internal/model"
+	"github.com/russellbloxwich/greenkeeper/internal/notify"
 	"github.com/russellbloxwich/greenkeeper/internal/process"
 	"github.com/russellbloxwich/greenkeeper/internal/prompt"
 	"github.com/russellbloxwich/greenkeeper/internal/provider"
@@ -82,6 +83,7 @@ type Daemon struct {
 	worktrees       WorktreeManager
 	procs           ProcessTracker
 	providerFactory ProviderFactory
+	notifier        *notify.Notifier
 	dataDir         string
 	username        string
 	stopCh          chan struct{}
@@ -108,6 +110,10 @@ func New(cfg *config.Config, dataDir string) (*Daemon, error) {
 		return nil, fmt.Errorf("resolving GitHub username: %w", err)
 	}
 
+	logger.SetLevel(ParseLogLevel(cfg.Daemon.LogLevel))
+
+	notif := notify.New(cfg.Daemon.Notifications.WebhookURL, cfg.Daemon.Notifications.Desktop)
+
 	return &Daemon{
 		cfg:             cfg,
 		store:           store.New(filepath.Join(dataDir, "watchlist.json")),
@@ -115,6 +121,7 @@ func New(cfg *config.Config, dataDir string) (*Daemon, error) {
 		worktrees:       worktree.New(dataDir),
 		procs:           process.New(dataDir),
 		providerFactory: provider.ResolveProvider,
+		notifier:        notif,
 		dataDir:         dataDir,
 		username:        username,
 		stopCh:          make(chan struct{}),
@@ -314,6 +321,18 @@ func (d *Daemon) cleanupFinished() {
 				EventField("session_finished"),
 			)
 
+			if d.notifier.Enabled() {
+				if err := d.notifier.Send(notify.Event{
+					RepoName:  ts.Session.RepoName,
+					PRNumber:  ts.Session.PRNumber,
+					SessionID: ts.Session.ID,
+					Status:    string(status),
+					Provider:  ts.Session.Provider,
+				}); err != nil {
+					d.logger.Warn("Failed to send notification", ErrField(err))
+				}
+			}
+
 			d.handleDeadSession(key, ts.Session)
 			d.procs.Untrack(key)
 			d.writeSessionsFile()
@@ -371,10 +390,16 @@ func (d *Daemon) processWatchlistEntries(repoName string) {
 	}
 	resolved := config.ResolveRepoConfig(d.cfg, repoName, rc.Path)
 
+	maxRetries := d.cfg.Daemon.MaxRetries
+
 	for _, entry := range entries {
 		key := entry.WatchKey()
 
 		if d.procs.IsRunning(key) {
+			continue
+		}
+
+		if entry.Paused {
 			continue
 		}
 
@@ -403,6 +428,20 @@ func (d *Daemon) processWatchlistEntries(repoName string) {
 		}
 
 		if !health.NeedsFixing() {
+			if health.Mergeable == model.Unknown {
+				d.logger.Debug("PR merge state is UNKNOWN, deferring until next poll",
+					RepoField(repoName), PRField(entry.PRNumber))
+			}
+			continue
+		}
+
+		if maxRetries > 0 && entry.AttemptCount >= maxRetries {
+			d.logger.Warn("PR exceeded max retries, pausing",
+				RepoField(repoName), PRField(entry.PRNumber),
+				Field("attempts", entry.AttemptCount), EventField("pr_paused"))
+			_ = d.store.Update(key, func(e *model.WatchEntry) {
+				e.Paused = true
+			})
 			continue
 		}
 
@@ -412,7 +451,7 @@ func (d *Daemon) processWatchlistEntries(repoName string) {
 			continue
 		}
 
-		d.launchSession(repoName, entry, resolved)
+		d.launchSession(repoName, entry, resolved, health)
 	}
 }
 
@@ -485,7 +524,7 @@ func (d *Daemon) canLaunchSession(repoName string, repoMaxConcurrent int) bool {
 // Session launch
 // ---------------------------------------------------------------------------
 
-func (d *Daemon) launchSession(repoName string, entry model.WatchEntry, resolved config.ResolvedRepoConfig) {
+func (d *Daemon) launchSession(repoName string, entry model.WatchEntry, resolved config.ResolvedRepoConfig, health *model.PRHealthSnapshot) {
 	prov, err := d.providerFactory(d.cfg.Providers, resolved.Provider, d.cfg.Default.Provider)
 	if err != nil {
 		d.logger.Error("Failed to resolve provider",
@@ -510,7 +549,7 @@ func (d *Daemon) launchSession(repoName string, entry model.WatchEntry, resolved
 	}
 	instructions := prompt.ResolveInstructionsForProvider(resolved.Path, resolved.AgentInstructions, instructionsFile, d.dataDir, providerPaths)
 
-	reviews, err := d.gh.GetReviewThreads(resolved.Owner, resolved.Repo, entry.PRNumber)
+	reviews, err := d.gh.GetReviewThreads(resolved.Owner, resolved.Repo, entry.PRNumber, resolved.ReviewBotUsernames)
 	if err != nil {
 		d.logger.Warn("Failed to fetch review threads, continuing without",
 			RepoField(repoName), PRField(entry.PRNumber), ErrField(err))
@@ -524,8 +563,10 @@ func (d *Daemon) launchSession(repoName string, entry model.WatchEntry, resolved
 		PRTitle:             entry.Title,
 		HeadBranch:          entry.Branch,
 		BaseBranch:          entry.BaseBranch,
+		Health:              health,
 		Naming:              &resolved.Naming,
 		Reviews:             reviews,
+		AttemptNum:          entry.AttemptCount,
 		WorktreePath:        wtPath,
 		InstructionsContent: instructions,
 	})
@@ -533,12 +574,18 @@ func (d *Daemon) launchSession(repoName string, entry model.WatchEntry, resolved
 	sessionID := fmt.Sprintf("%s-%d-%d", repoName, entry.PRNumber, time.Now().Unix())
 	logPath := filepath.Join(d.dataDir, "logs", "sessions", sessionID+".log")
 
+	var providerEnv map[string]string
+	if pc, ok := d.cfg.Providers[resolved.Provider]; ok {
+		providerEnv = pc.Env
+	}
+
 	handle, err := prov.Launch(model.LaunchParams{
 		WorktreePath: wtPath,
 		Prompt:       promptText,
 		PRNumber:     entry.PRNumber,
 		RepoName:     repoName,
 		LogPath:      logPath,
+		Env:          providerEnv,
 	})
 	if err != nil {
 		d.logger.Error("Failed to launch provider",
@@ -562,6 +609,7 @@ func (d *Daemon) launchSession(repoName string, entry model.WatchEntry, resolved
 
 	_ = d.store.Update(entry.WatchKey(), func(e *model.WatchEntry) {
 		e.LastSessionID = sessionID
+		e.AttemptCount++
 		now := time.Now()
 		e.LastCheckedAt = &now
 	})
